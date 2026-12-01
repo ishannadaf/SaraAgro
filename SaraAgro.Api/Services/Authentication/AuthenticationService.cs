@@ -107,9 +107,27 @@ public class AuthenticationService : IAuthenticationService
                 CreatedAt = DateTime.UtcNow
             };
 
+            _dbContext.Clients.Add(client);
+
+            await _dbContext.SaveChangesAsync(cancellationToken);
+
+            // Verify the database-generated client ID.
+            var generatedClientId = client.Id;
+
+            var clientExists = await _dbContext.Clients
+                .AnyAsync(
+                    x => x.Id == generatedClientId,
+                    cancellationToken);
+
+            if (generatedClientId <= 0 || !clientExists)
+            {
+                throw new InvalidOperationException(
+                    $"Client creation failed. Generated ClientId: {generatedClientId}");
+            }
+
             var user = new User
             {
-                Client = client,
+                ClientId = generatedClientId,
                 FullName = ownerName,
                 MobileNumber = mobileNumber,
                 Email = email,
@@ -119,15 +137,9 @@ public class AuthenticationService : IAuthenticationService
                 CreatedAt = DateTime.UtcNow
             };
 
-            _dbContext.Clients.Add(client);
             _dbContext.Users.Add(user);
 
-            Console.WriteLine(
-    $"SIGNUP BEFORE SAVE: ClientId={client.Id}, UserClientId={user.ClientId}, NavigationClientId={user.Client?.Id}");
-
             await _dbContext.SaveChangesAsync(cancellationToken);
-            Console.WriteLine(
-    $"SIGNUP DEBUG: ClientId={client.Id}, UserClientId={user.ClientId}, UserNavigationClientId={user.Client?.Id}");
 
             await transaction.CommitAsync(
                 cancellationToken);
