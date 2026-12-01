@@ -107,14 +107,9 @@ public class AuthenticationService : IAuthenticationService
                 CreatedAt = DateTime.UtcNow
             };
 
-            _dbContext.Clients.Add(client);
-
-            await _dbContext.SaveChangesAsync(
-                cancellationToken);
-
             var user = new User
             {
-                ClientId = client.Id,
+                Client = client,
                 FullName = ownerName,
                 MobileNumber = mobileNumber,
                 Email = email,
@@ -124,10 +119,10 @@ public class AuthenticationService : IAuthenticationService
                 CreatedAt = DateTime.UtcNow
             };
 
+            _dbContext.Clients.Add(client);
             _dbContext.Users.Add(user);
 
-            await _dbContext.SaveChangesAsync(
-                cancellationToken);
+            await _dbContext.SaveChangesAsync(cancellationToken);
 
             await transaction.CommitAsync(
                 cancellationToken);
