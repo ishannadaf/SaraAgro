@@ -1,33 +1,37 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using SaraAgro.Api.Authentication;
 using SaraAgro.Api.Data;
 using SaraAgro.Api.DTOs.Authentication;
 using SaraAgro.Api.Interfaces.Authentication;
-using SaraAgro.Api.Interfaces.Otp;
 using SaraAgro.Api.Models;
+using System.Security.Cryptography;
+using System.Text;
 using ClientModel = SaraAgro.Api.Models.Client;
 
 namespace SaraAgro.Api.Services.Authentication;
 
 public class AuthenticationService : IAuthenticationService
 {
+    private const string DevelopmentSignupOtp = "003777";
+
     private readonly SaraAgroDbContext _dbContext;
     private readonly PasswordService _passwordService;
-    private readonly IOtpService _otpService;
     private readonly IJwtTokenService _jwtTokenService;
+    private readonly JwtSettings _jwtSettings;
 
     public AuthenticationService(
         SaraAgroDbContext dbContext,
         PasswordService passwordService,
-        IOtpService otpService,
-        IJwtTokenService jwtTokenService)
+        IJwtTokenService jwtTokenService,
+        IOptions<JwtSettings> jwtOptions)
     {
         _dbContext = dbContext;
         _passwordService = passwordService;
-        _otpService = otpService;
         _jwtTokenService = jwtTokenService;
+        _jwtSettings = jwtOptions.Value;
     }
-
 
     // =========================================================
     // REGISTER
@@ -37,54 +41,46 @@ public class AuthenticationService : IAuthenticationService
         RegisterRequest request,
         CancellationToken cancellationToken = default)
     {
-        var mobileNumber =
-            request.MobileNumber.Trim();
+        ArgumentNullException.ThrowIfNull(request);
 
-        var businessName =
-            request.BusinessName.Trim();
+        var mobileNumber = request.MobileNumber?.Trim() ?? string.Empty;
+        var businessName = request.BusinessName?.Trim() ?? string.Empty;
+        var ownerName = request.OwnerName?.Trim() ?? string.Empty;
 
-        var ownerName =
-            request.OwnerName.Trim();
-
-        var email =
-            string.IsNullOrWhiteSpace(request.Email)
-                ? null
-                : request.Email.Trim();
-
-
-        // -----------------------------------------------------
-        // BASIC VALIDATION
-        // -----------------------------------------------------
+        var email = string.IsNullOrWhiteSpace(request.Email)
+            ? null
+            : request.Email.Trim();
 
         if (string.IsNullOrWhiteSpace(businessName))
-        {
-            throw new ArgumentException(
-                "Business name is required.");
-        }
+            throw new ArgumentException("Business name is required.");
 
         if (string.IsNullOrWhiteSpace(ownerName))
-        {
-            throw new ArgumentException(
-                "Owner name is required.");
-        }
+            throw new ArgumentException("Owner name is required.");
 
         if (mobileNumber.Length != 10 ||
-            !mobileNumber.All(char.IsDigit))
+            !mobileNumber.All(c => c >= '0' && c <= '9'))
         {
             throw new ArgumentException(
                 "Please enter a valid 10-digit mobile number.");
         }
 
+        if (string.IsNullOrWhiteSpace(request.Password) ||
+            request.Password.Length < 8)
+        {
+            throw new ArgumentException(
+                "Password must contain at least 8 characters.");
+        }
 
-        // -----------------------------------------------------
-        // CHECK MOBILE
-        // -----------------------------------------------------
+        if (!IsValidDevelopmentOtp(request.Otp))
+        {
+            throw new UnauthorizedAccessException(
+                "Invalid OTP. Please verify your mobile number.");
+        }
 
-        var mobileExists =
-            await _dbContext.Users
-                .AnyAsync(
-                    x => x.MobileNumber == mobileNumber,
-                    cancellationToken);
+        var mobileExists = await _dbContext.Users
+            .AnyAsync(
+                x => x.MobileNumber == mobileNumber,
+                cancellationToken);
 
         if (mobileExists)
         {
@@ -92,34 +88,8 @@ public class AuthenticationService : IAuthenticationService
                 "An account with this mobile number already exists.");
         }
 
-
-        // -----------------------------------------------------
-        // VERIFY OTP
-        // -----------------------------------------------------
-
-        var otpVerified =
-            await _otpService.VerifyOtpAsync(
-                new DTOs.Otp.VerifyOtpRequest
-                {
-                    MobileNumber = mobileNumber,
-                    Otp = request.Otp,
-                    Purpose = OtpPurposes.Signup
-                },
-                cancellationToken);
-
-
-        // -----------------------------------------------------
-        // PASSWORD
-        // -----------------------------------------------------
-
-        var passwordHash =
-            _passwordService.HashPassword(
-                request.Password);
-
-
-        // =====================================================
-        // CREATE CLIENT + USER
-        // =====================================================
+        var passwordHash = _passwordService.HashPassword(
+            request.Password);
 
         await using var transaction =
             await _dbContext.Database.BeginTransactionAsync(
@@ -127,95 +97,46 @@ public class AuthenticationService : IAuthenticationService
 
         try
         {
-            // -------------------------------------------------
-            // CREATE CLIENT
-            // -------------------------------------------------
-
-            var client =
-                new ClientModel
-                {
-                    Name =
-                        businessName,
-
-                    PhoneNumber =
-                        mobileNumber,
-
-                    Email =
-                        email,
-
-                    IsActive =
-                        true,
-
-                    City =
-                        request.City?.Trim(),
-
-                    CreatedAt =
-                        DateTime.UtcNow
-                };
-
+            var client = new ClientModel
+            {
+                Name = businessName,
+                PhoneNumber = mobileNumber,
+                Email = email,
+                IsActive = true,
+                City = request.City?.Trim(),
+                CreatedAt = DateTime.UtcNow
+            };
 
             _dbContext.Clients.Add(client);
 
             await _dbContext.SaveChangesAsync(
                 cancellationToken);
 
-
-            // -------------------------------------------------
-            // CREATE OWNER
-            // -------------------------------------------------
-
-            var user =
-                new User
-                {
-                    ClientId =
-                        client.Id,
-
-                    FullName =
-                        ownerName,
-
-                    MobileNumber =
-                        mobileNumber,
-
-                    Email =
-                        email,
-
-                    PasswordHash =
-                        passwordHash,
-
-                    Role =
-                        "Owner",
-
-                    IsActive =
-                        true,
-
-                    CreatedAt =
-                        DateTime.UtcNow
-                };
-
+            var user = new User
+            {
+                ClientId = client.Id,
+                FullName = ownerName,
+                MobileNumber = mobileNumber,
+                Email = email,
+                PasswordHash = passwordHash,
+                Role = "Owner",
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow
+            };
 
             _dbContext.Users.Add(user);
 
             await _dbContext.SaveChangesAsync(
                 cancellationToken);
 
-
-            // -------------------------------------------------
-            // COMMIT
-            // -------------------------------------------------
-
             await transaction.CommitAsync(
                 cancellationToken);
-
 
             return new RegisterResponse
             {
                 Success = true,
-
-                Message =
-                    "Registration successful.",
-
-                UserId =
-                    user.Id
+                Message = "Registration successful.",
+                UserId = user.Id
             };
         }
         catch
@@ -227,7 +148,6 @@ public class AuthenticationService : IAuthenticationService
         }
     }
 
-
     // =========================================================
     // LOGIN
     // =========================================================
@@ -236,21 +156,22 @@ public class AuthenticationService : IAuthenticationService
         LoginRequest request,
         CancellationToken cancellationToken = default)
     {
-        var mobileNumber =
-            request.MobileNumber.Trim();
+        ArgumentNullException.ThrowIfNull(request);
 
+        var mobileNumber = request.MobileNumber?.Trim() ?? string.Empty;
 
-        // -----------------------------------------------------
-        // FIND USER
-        // -----------------------------------------------------
+        if (string.IsNullOrWhiteSpace(mobileNumber) ||
+            string.IsNullOrWhiteSpace(request.Password))
+        {
+            throw new ArgumentException(
+                "Mobile number and password are required.");
+        }
 
-        var user =
-            await _dbContext.Users
-                .Include(x => x.Client)
-                .FirstOrDefaultAsync(
-                    x => x.MobileNumber == mobileNumber,
-                    cancellationToken);
-
+        var user = await _dbContext.Users
+            .Include(x => x.Client)
+            .FirstOrDefaultAsync(
+                x => x.MobileNumber == mobileNumber,
+                cancellationToken);
 
         if (user == null)
         {
@@ -258,27 +179,15 @@ public class AuthenticationService : IAuthenticationService
                 "Invalid mobile number or password.");
         }
 
-
-        // -----------------------------------------------------
-        // USER ACTIVE
-        // -----------------------------------------------------
-
         if (!user.IsActive)
         {
             throw new UnauthorizedAccessException(
                 "Your account is inactive. Please contact your administrator.");
         }
 
-
-        // -----------------------------------------------------
-        // PASSWORD
-        // -----------------------------------------------------
-
-        var passwordValid =
-            _passwordService.VerifyPassword(
-                request.Password,
-                user.PasswordHash);
-
+        var passwordValid = _passwordService.VerifyPassword(
+            request.Password,
+            user.PasswordHash);
 
         if (!passwordValid)
         {
@@ -286,22 +195,23 @@ public class AuthenticationService : IAuthenticationService
                 "Invalid mobile number or password.");
         }
 
-
-        // -----------------------------------------------------
-        // CLIENT ACTIVE
-        // -----------------------------------------------------
-
-        if (user.Client == null ||
-            !user.Client.IsActive)
+        if (user.Client == null || !user.Client.IsActive)
         {
             throw new UnauthorizedAccessException(
                 "Your client account is inactive.");
         }
 
+        // Upgrade older password hashes after successful login.
+        if (_passwordService.NeedsRehash(user.PasswordHash))
+        {
+            user.PasswordHash = _passwordService.HashPassword(
+                request.Password);
 
-        // -----------------------------------------------------
-        // CREATE TOKEN PAIR
-        // -----------------------------------------------------
+            user.UpdatedAt = DateTime.UtcNow;
+
+            await _dbContext.SaveChangesAsync(
+                cancellationToken);
+        }
 
         return await CreateTokenPairAsync(
             user,
@@ -309,9 +219,8 @@ public class AuthenticationService : IAuthenticationService
             cancellationToken);
     }
 
-
     // =========================================================
-    // REFRESH
+    // REFRESH TOKEN
     // =========================================================
 
     public async Task<LoginResponse> RefreshAsync(
@@ -324,43 +233,32 @@ public class AuthenticationService : IAuthenticationService
                 "Refresh token is required.");
         }
 
+        var tokenHash = _jwtTokenService.HashRefreshToken(
+            refreshToken);
 
-        var refreshTokenHash =
-            _jwtTokenService.HashRefreshToken(
-                refreshToken);
+        var now = DateTime.UtcNow;
 
+        await using var transaction =
+            await _dbContext.Database.BeginTransactionAsync(
+                cancellationToken);
 
-        // -----------------------------------------------------
-        // FIND ACTIVE REFRESH TOKEN
-        // -----------------------------------------------------
+        var storedToken = await _dbContext.RefreshTokens
+            .Include(x => x.User)
+            .ThenInclude(x => x!.Client)
+            .FirstOrDefaultAsync(
+                x =>
+                    x.TokenHash == tokenHash &&
+                    x.RevokedAt == null &&
+                    x.ExpiresAt > now,
+                cancellationToken);
 
-        var storedToken =
-            await _dbContext.RefreshTokens
-                .Include(x => x.User)
-                .ThenInclude(x => x!.Client)
-                .FirstOrDefaultAsync(
-                    x =>
-                        x.TokenHash == refreshTokenHash &&
-                        x.RevokedAt == null &&
-                        x.ExpiresAt > DateTime.UtcNow,
-                    cancellationToken);
-
-
-        if (storedToken == null ||
-            storedToken.User == null)
+        if (storedToken == null || storedToken.User == null)
         {
             throw new UnauthorizedAccessException(
                 "Your session has expired. Please login again.");
         }
 
-
-        var user =
-            storedToken.User;
-
-
-        // -----------------------------------------------------
-        // USER ACTIVE
-        // -----------------------------------------------------
+        var user = storedToken.User;
 
         if (!user.IsActive)
         {
@@ -368,45 +266,39 @@ public class AuthenticationService : IAuthenticationService
                 "Your account is inactive. Please contact your administrator.");
         }
 
-
-        // -----------------------------------------------------
-        // CLIENT ACTIVE
-        // -----------------------------------------------------
-
-        if (user.Client == null ||
-            !user.Client.IsActive)
+        if (user.Client == null || !user.Client.IsActive)
         {
             throw new UnauthorizedAccessException(
                 "Your client account is inactive.");
         }
 
-
-        // -----------------------------------------------------
-        // ROTATE OLD REFRESH TOKEN
-        // -----------------------------------------------------
-
-        storedToken.RevokedAt =
-            DateTime.UtcNow;
-
-
-        // -----------------------------------------------------
-        // CREATE NEW TOKEN PAIR
-        // -----------------------------------------------------
-
-        var response =
-            await CreateTokenPairAsync(
-                user,
-                user.Client.Name,
+        var claimed = await _dbContext.RefreshTokens
+            .Where(x =>
+                x.Id == storedToken.Id &&
+                x.RevokedAt == null &&
+                x.ExpiresAt > now)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(
+                    x => x.RevokedAt,
+                    now),
                 cancellationToken);
 
+        if (claimed != 1)
+        {
+            throw new UnauthorizedAccessException(
+                "This refresh token has already been used. Please login again.");
+        }
 
-        await _dbContext.SaveChangesAsync(
+        var response = await CreateTokenPairAsync(
+            user,
+            user.Client.Name,
             cancellationToken);
 
+        await transaction.CommitAsync(
+            cancellationToken);
 
         return response;
     }
-
 
     // =========================================================
     // LOGOUT
@@ -419,36 +311,27 @@ public class AuthenticationService : IAuthenticationService
         if (string.IsNullOrWhiteSpace(refreshToken))
             return;
 
+        var tokenHash = _jwtTokenService.HashRefreshToken(
+            refreshToken);
 
-        var refreshTokenHash =
-            _jwtTokenService.HashRefreshToken(
-                refreshToken);
-
-
-        var storedToken =
-            await _dbContext.RefreshTokens
-                .FirstOrDefaultAsync(
-                    x =>
-                        x.TokenHash == refreshTokenHash &&
-                        x.RevokedAt == null,
-                    cancellationToken);
-
+        var storedToken = await _dbContext.RefreshTokens
+            .FirstOrDefaultAsync(
+                x =>
+                    x.TokenHash == tokenHash &&
+                    x.RevokedAt == null,
+                cancellationToken);
 
         if (storedToken == null)
             return;
 
-
-        storedToken.RevokedAt =
-            DateTime.UtcNow;
-
+        storedToken.RevokedAt = DateTime.UtcNow;
 
         await _dbContext.SaveChangesAsync(
             cancellationToken);
     }
 
-
     // =========================================================
-    // CREATE ACCESS + REFRESH TOKEN
+    // CREATE TOKEN PAIR
     // =========================================================
 
     private async Task<LoginResponse> CreateTokenPairAsync(
@@ -456,90 +339,69 @@ public class AuthenticationService : IAuthenticationService
         string clientName,
         CancellationToken cancellationToken)
     {
-        // -----------------------------------------------------
-        // ACCESS TOKEN
-        // -----------------------------------------------------
+        if (_jwtSettings.RefreshTokenDays <= 0)
+        {
+            throw new InvalidOperationException(
+                "JWT RefreshTokenDays must be greater than zero.");
+        }
 
-        var accessToken =
-            _jwtTokenService.GenerateAccessToken(
-                user,
-                clientName);
-
+        var accessToken = _jwtTokenService.GenerateAccessToken(
+            user,
+            clientName);
 
         var accessTokenExpiresAt =
             _jwtTokenService.GetAccessTokenExpiration();
 
-
-        // -----------------------------------------------------
-        // REFRESH TOKEN
-        // -----------------------------------------------------
-
         var refreshToken =
             _jwtTokenService.GenerateRefreshToken();
 
-
         var refreshTokenHash =
-            _jwtTokenService.HashRefreshToken(
-                refreshToken);
+            _jwtTokenService.HashRefreshToken(refreshToken);
 
+        var refreshTokenEntity = new RefreshToken
+        {
+            UserId = user.Id,
+            TokenHash = refreshTokenHash,
+            ExpiresAt = DateTime.UtcNow.AddDays(
+                _jwtSettings.RefreshTokenDays),
+            CreatedAt = DateTime.UtcNow
+        };
 
-        var refreshTokenEntity =
-            new RefreshToken
-            {
-                UserId =
-                    user.Id,
-
-                TokenHash =
-                    refreshTokenHash,
-
-                ExpiresAt =
-                    DateTime.UtcNow.AddDays(7),
-
-                CreatedAt =
-                    DateTime.UtcNow
-            };
-
-
-        _dbContext.RefreshTokens.Add(
-            refreshTokenEntity);
-
+        _dbContext.RefreshTokens.Add(refreshTokenEntity);
 
         await _dbContext.SaveChangesAsync(
             cancellationToken);
 
-
-        // -----------------------------------------------------
-        // RESPONSE
-        // -----------------------------------------------------
-
         return new LoginResponse
         {
-            AccessToken =
-                accessToken,
-
-            RefreshToken =
-                refreshToken,
-
-            AccessTokenExpiresAt =
-                accessTokenExpiresAt,
-
-            UserId =
-                user.Id,
-
-            FullName =
-                user.FullName,
-
-            MobileNumber =
-                user.MobileNumber,
-
-            Role =
-                user.Role,
-
-            ClientId =
-                user.ClientId,
-
-            ClientName =
-                clientName
+            AccessToken = accessToken,
+            RefreshToken = refreshToken,
+            AccessTokenExpiresAt = accessTokenExpiresAt,
+            UserId = user.Id,
+            FullName = user.FullName,
+            MobileNumber = user.MobileNumber,
+            Role = user.Role,
+            ClientId = user.ClientId,
+            ClientName = clientName
         };
+    }
+
+    // =========================================================
+    // HARDCODED SIGNUP OTP VALIDATION
+    // =========================================================
+
+    private static bool IsValidDevelopmentOtp(string? otp)
+    {
+        if (string.IsNullOrWhiteSpace(otp))
+            return false;
+
+        var supplied = Encoding.UTF8.GetBytes(otp.Trim());
+        var expected = Encoding.UTF8.GetBytes(
+            DevelopmentSignupOtp);
+
+        return supplied.Length == expected.Length &&
+               CryptographicOperations.FixedTimeEquals(
+                   supplied,
+                   expected);
     }
 }

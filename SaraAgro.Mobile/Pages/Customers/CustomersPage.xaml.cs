@@ -790,7 +790,7 @@ public partial class CustomersPage : ContentPage
 
                 Text =
                     existingCustomer?.CustomerCode
-                    ?? string.Empty,
+                    ?? "CUST000",
 
                 FontSize = 14,
 
@@ -1251,7 +1251,7 @@ public partial class CustomersPage : ContentPage
     {
         var code =
             codeEntry.Text?.Trim()
-            ?? string.Empty;
+            ?? "CUST000";
 
         var name =
             nameEntry.Text?.Trim()

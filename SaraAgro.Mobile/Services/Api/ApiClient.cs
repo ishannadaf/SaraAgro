@@ -3,5 +3,5 @@
 public static class ApiClient
 {
     public const string BaseUrl =
-        "http://192.168.1.9:5000/";
+        "http://172.20.0.23:5000/";
 }
