@@ -123,6 +123,8 @@ public class AuthenticationService : IAuthenticationService
             _dbContext.Users.Add(user);
 
             await _dbContext.SaveChangesAsync(cancellationToken);
+            Console.WriteLine(
+    $"SIGNUP DEBUG: ClientId={client.Id}, UserClientId={user.ClientId}, UserNavigationClientId={user.Client?.Id}");
 
             await transaction.CommitAsync(
                 cancellationToken);
