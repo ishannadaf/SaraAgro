@@ -1,4 +1,5 @@
-﻿using System.IdentityModel.Tokens.Jwt;
+﻿
+using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -10,7 +11,7 @@ using SaraAgro.Api.Models;
 
 namespace SaraAgro.Api.Services.Authentication;
 
-public class JwtTokenService : IJwtTokenService
+public sealed class JwtTokenService : IJwtTokenService
 {
     private readonly JwtSettings _settings;
 
@@ -18,23 +19,29 @@ public class JwtTokenService : IJwtTokenService
     {
         _settings = options.Value;
 
-        if (string.IsNullOrWhiteSpace(_settings.SecretKey))
-        {
-            throw new InvalidOperationException(
-                "JWT SecretKey is not configured.");
-        }
-
-        if (Encoding.UTF8.GetByteCount(_settings.SecretKey) < 32)
-        {
-            throw new InvalidOperationException(
-                "JWT SecretKey must be at least 32 bytes long.");
-        }
+        _settings.Validate();
     }
 
-    public string GenerateAccessToken(User user, string clientName)
+    // =========================================================
+    // GENERATE ACCESS TOKEN
+    // =========================================================
+
+    public string GenerateAccessToken(
+        User user,
+        string clientName)
     {
+        ArgumentNullException.ThrowIfNull(user);
+
+        if (user.Id <= 0)
+            throw new ArgumentException("Invalid user ID.");
+
+        if (user.ClientId <= 0)
+            throw new ArgumentException("Invalid client ID.");
+
         var now = DateTime.UtcNow;
-        var expires = now.AddMinutes(_settings.AccessTokenMinutes);
+
+        var expires = now.AddMinutes(
+            _settings.AccessTokenMinutes);
 
         var claims = new List<Claim>
         {
@@ -45,7 +52,7 @@ public class JwtTokenService : IJwtTokenService
             new(ClaimTypes.MobilePhone, user.MobileNumber),
             new(ClaimTypes.Role, user.Role),
             new("client_id", user.ClientId.ToString()),
-            new("client_name", clientName)
+            new("client_name", clientName ?? string.Empty)
         };
 
         var key = new SymmetricSecurityKey(
@@ -63,8 +70,13 @@ public class JwtTokenService : IJwtTokenService
             expires: expires,
             signingCredentials: credentials);
 
-        return new JwtSecurityTokenHandler().WriteToken(token);
+        return new JwtSecurityTokenHandler()
+            .WriteToken(token);
     }
+
+    // =========================================================
+    // ACCESS TOKEN EXPIRATION
+    // =========================================================
 
     public DateTime GetAccessTokenExpiration()
     {
@@ -72,15 +84,24 @@ public class JwtTokenService : IJwtTokenService
             _settings.AccessTokenMinutes);
     }
 
+    // =========================================================
+    // GENERATE REFRESH TOKEN
+    // =========================================================
+
     public string GenerateRefreshToken()
     {
         return Convert.ToBase64String(
             RandomNumberGenerator.GetBytes(64));
     }
 
+    // =========================================================
+    // HASH REFRESH TOKEN
+    // =========================================================
+
     public string HashRefreshToken(string refreshToken)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(refreshToken);
+        ArgumentException.ThrowIfNullOrWhiteSpace(
+            refreshToken);
 
         var hash = SHA256.HashData(
             Encoding.UTF8.GetBytes(refreshToken));

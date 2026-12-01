@@ -39,10 +39,10 @@ public static class MauiProgram
         // API BASE URL
         // =====================================================
 
-        //const string apiBaseUrl =
-        //    "https://saraagro-production.up.railway.app/";
         const string apiBaseUrl =
-            "http://172.20.0.5:5000/";
+            "https://saraagro-production.up.railway.app/";
+        //const string apiBaseUrl =
+        //    "http://172.20.0.23:5000/";
 
 
         Console.WriteLine(

@@ -1,12 +1,19 @@
-﻿using System.Security.Cryptography;
+﻿
+using System.Security.Cryptography;
 
 namespace SaraAgro.Api.Services;
 
-public class PasswordService
+public sealed class PasswordService
 {
     private const int SaltSize = 16;
     private const int KeySize = 32;
-    private const int Iterations = 100_000;
+
+    // OWASP-recommended work factor for PBKDF2-HMAC-SHA256.
+    private const int CurrentIterations = 600_000;
+
+    // Supports existing password hashes created with 100,000 iterations.
+    private const int MinimumSupportedIterations = 100_000;
+    private const int MaximumSupportedIterations = 1_000_000;
 
     public string HashPassword(string password)
     {
@@ -17,14 +24,16 @@ public class PasswordService
         byte[] hash = Rfc2898DeriveBytes.Pbkdf2(
             password,
             salt,
-            Iterations,
+            CurrentIterations,
             HashAlgorithmName.SHA256,
             KeySize);
 
-        return $"{Iterations}.{Convert.ToBase64String(salt)}.{Convert.ToBase64String(hash)}";
+        return $"{CurrentIterations}.{Convert.ToBase64String(salt)}.{Convert.ToBase64String(hash)}";
     }
 
-    public bool VerifyPassword(string password, string passwordHash)
+    public bool VerifyPassword(
+        string password,
+        string passwordHash)
     {
         if (string.IsNullOrWhiteSpace(password) ||
             string.IsNullOrWhiteSpace(passwordHash))
@@ -32,25 +41,37 @@ public class PasswordService
             return false;
         }
 
-        string[] parts = passwordHash.Split('.');
+        var parts = passwordHash.Split('.');
 
         if (parts.Length != 3 ||
-            !int.TryParse(parts[0], out int iterations))
+            !int.TryParse(parts[0], out var iterations))
+        {
+            return false;
+        }
+
+        if (iterations < MinimumSupportedIterations ||
+            iterations > MaximumSupportedIterations)
         {
             return false;
         }
 
         try
         {
-            byte[] salt = Convert.FromBase64String(parts[1]);
-            byte[] storedHash = Convert.FromBase64String(parts[2]);
+            var salt = Convert.FromBase64String(parts[1]);
+            var storedHash = Convert.FromBase64String(parts[2]);
 
-            byte[] computedHash = Rfc2898DeriveBytes.Pbkdf2(
+            if (salt.Length != SaltSize ||
+                storedHash.Length != KeySize)
+            {
+                return false;
+            }
+
+            var computedHash = Rfc2898DeriveBytes.Pbkdf2(
                 password,
                 salt,
                 iterations,
                 HashAlgorithmName.SHA256,
-                storedHash.Length);
+                KeySize);
 
             return CryptographicOperations.FixedTimeEquals(
                 computedHash,
@@ -60,5 +81,25 @@ public class PasswordService
         {
             return false;
         }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    public bool NeedsRehash(string passwordHash)
+    {
+        if (string.IsNullOrWhiteSpace(passwordHash))
+            return true;
+
+        var parts = passwordHash.Split('.');
+
+        if (parts.Length != 3 ||
+            !int.TryParse(parts[0], out var iterations))
+        {
+            return true;
+        }
+
+        return iterations != CurrentIterations;
     }
 }

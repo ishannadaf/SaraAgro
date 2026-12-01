@@ -1,4 +1,5 @@
-﻿using System.Net;
+﻿
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -14,13 +15,10 @@ public sealed class AuthenticationApiService
         PropertyNameCaseInsensitive = true
     };
 
-
-    public AuthenticationApiService(
-        HttpClient httpClient)
+    public AuthenticationApiService(HttpClient httpClient)
     {
         _httpClient = httpClient;
     }
-
 
     // =========================================================
     // LOGIN
@@ -31,41 +29,34 @@ public sealed class AuthenticationApiService
         string password,
         CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(mobileNumber))
+            throw new ArgumentException("Mobile number is required.");
+
+        if (string.IsNullOrWhiteSpace(password))
+            throw new ArgumentException("Password is required.");
+
         var request = new LoginRequest
         {
-            MobileNumber =
-                mobileNumber.Trim(),
-
-            Password =
-                password
+            MobileNumber = mobileNumber.Trim(),
+            Password = password
         };
 
+        using var response = await _httpClient.PostAsJsonAsync(
+            "api/Authentication/login",
+            request,
+            JsonOptions,
+            cancellationToken);
 
-        using var response =
-            await _httpClient.PostAsJsonAsync(
-                "api/Authentication/login",
-                request,
-                JsonOptions,
-                cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            throw await CreateApiExceptionAsync(response, cancellationToken);
 
-
-        if (response.IsSuccessStatusCode)
-        {
-            return await response.Content
-                .ReadFromJsonAsync<LoginResponse>(
-                    JsonOptions,
-                    cancellationToken);
-        }
-
-
-        throw await CreateApiExceptionAsync(
+        return await ReadRequiredResponseAsync<LoginResponse>(
             response,
             cancellationToken);
     }
 
-
     // =========================================================
-    // REFRESH SESSION
+    // REFRESH
     // =========================================================
 
     public async Task<LoginResponse?> RefreshAsync(
@@ -73,50 +64,27 @@ public sealed class AuthenticationApiService
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(refreshToken))
-        {
             throw new UnauthorizedAccessException(
                 "Refresh token is missing.");
-        }
 
-
-        var request =
-            new RefreshTokenRequest
-            {
-                RefreshToken =
-                    refreshToken
-            };
-
-
-        using var response =
-            await _httpClient.PostAsJsonAsync(
-                "api/Authentication/refresh",
-                request,
-                JsonOptions,
-                cancellationToken);
-
-
-        if (response.IsSuccessStatusCode)
+        var request = new RefreshTokenRequest
         {
-            return await response.Content
-                .ReadFromJsonAsync<LoginResponse>(
-                    JsonOptions,
-                    cancellationToken);
-        }
+            RefreshToken = refreshToken
+        };
 
+        using var response = await _httpClient.PostAsJsonAsync(
+            "api/Authentication/refresh",
+            request,
+            JsonOptions,
+            cancellationToken);
 
-        if (response.StatusCode ==
-            HttpStatusCode.Unauthorized)
-        {
-            throw new UnauthorizedAccessException(
-                "Your session has expired. Please login again.");
-        }
+        if (!response.IsSuccessStatusCode)
+            throw await CreateApiExceptionAsync(response, cancellationToken);
 
-
-        throw await CreateApiExceptionAsync(
+        return await ReadRequiredResponseAsync<LoginResponse>(
             response,
             cancellationToken);
     }
-
 
     // =========================================================
     // LOGOUT
@@ -129,41 +97,25 @@ public sealed class AuthenticationApiService
         if (string.IsNullOrWhiteSpace(refreshToken))
             return;
 
-
-        var request =
-            new RefreshTokenRequest
-            {
-                RefreshToken =
-                    refreshToken
-            };
-
-
-        using var response =
-            await _httpClient.PostAsJsonAsync(
-                "api/Authentication/logout",
-                request,
-                JsonOptions,
-                cancellationToken);
-
-
-        if (response.IsSuccessStatusCode)
-            return;
-
-
-        if (response.StatusCode ==
-            HttpStatusCode.Unauthorized)
+        var request = new RefreshTokenRequest
         {
-            // Even if the server no longer accepts the token,
-            // the local session can still be cleared.
+            RefreshToken = refreshToken
+        };
+
+        using var response = await _httpClient.PostAsJsonAsync(
+            "api/Authentication/logout",
+            request,
+            JsonOptions,
+            cancellationToken);
+
+        if (response.IsSuccessStatusCode ||
+            response.StatusCode == HttpStatusCode.Unauthorized)
+        {
             return;
         }
 
-
-        throw await CreateApiExceptionAsync(
-            response,
-            cancellationToken);
+        throw await CreateApiExceptionAsync(response, cancellationToken);
     }
-
 
     // =========================================================
     // REGISTER
@@ -173,163 +125,149 @@ public sealed class AuthenticationApiService
         RegisterRequest request,
         CancellationToken cancellationToken = default)
     {
-        using var response =
-            await _httpClient.PostAsJsonAsync(
-                "api/Authentication/register",
-                request,
-                JsonOptions,
-                cancellationToken);
+        ArgumentNullException.ThrowIfNull(request);
 
+        using var response = await _httpClient.PostAsJsonAsync(
+            "api/Authentication/register",
+            request,
+            JsonOptions,
+            cancellationToken);
 
-        if (response.IsSuccessStatusCode)
-        {
-            return await response.Content
-                .ReadFromJsonAsync<RegisterResponse>(
-                    JsonOptions,
-                    cancellationToken);
-        }
+        if (!response.IsSuccessStatusCode)
+            throw await CreateApiExceptionAsync(response, cancellationToken);
 
-
-        throw await CreateApiExceptionAsync(
+        return await ReadRequiredResponseAsync<RegisterResponse>(
             response,
             cancellationToken);
     }
 
-
     // =========================================================
-    // API ERROR
+    // READ SUCCESS RESPONSE
     // =========================================================
 
-    private static async Task<Exception>
-        CreateApiExceptionAsync(
-            HttpResponseMessage response,
-            CancellationToken cancellationToken)
+    private static async Task<T> ReadRequiredResponseAsync<T>(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken)
     {
-        var responseText =
-            await response.Content
-                .ReadAsStringAsync(
-                    cancellationToken);
+        try
+        {
+            var result = await response.Content.ReadFromJsonAsync<T>(
+                JsonOptions,
+                cancellationToken);
 
+            return result ?? throw new InvalidDataException(
+                "The server returned an empty response.");
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException(
+                "The server returned an invalid response.",
+                ex);
+        }
+    }
+
+    // =========================================================
+    // API ERROR HANDLING
+    // =========================================================
+
+    private static async Task<Exception> CreateApiExceptionAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken)
+    {
+        var responseText = await response.Content.ReadAsStringAsync(
+            cancellationToken);
+
+        string? detail = null;
+        string? title = null;
 
         if (!string.IsNullOrWhiteSpace(responseText))
         {
             try
             {
-                using var document =
-                    JsonDocument.Parse(
-                        responseText);
+                using var document = JsonDocument.Parse(responseText);
 
-                var root =
-                    document.RootElement;
+                var root = document.RootElement;
 
+                detail = ReadString(root, "detail")
+                    ?? ReadString(root, "message");
 
-                // -------------------------------------------------
-                // ASP.NET VALIDATION ERROR
-                // -------------------------------------------------
+                title = ReadString(root, "title");
 
-                if (root.TryGetProperty(
-                        "errors",
-                        out var errors))
+                if (root.TryGetProperty("errors", out var errors) &&
+                    errors.ValueKind == JsonValueKind.Object)
                 {
-                    var messages =
-                        new List<string>();
+                    var messages = new List<string>();
 
-
-                    foreach (
-                        var property
-                        in errors.EnumerateObject())
+                    foreach (var property in errors.EnumerateObject())
                     {
-                        foreach (
-                            var error
-                            in property.Value.EnumerateArray())
+                        if (property.Value.ValueKind !=
+                            JsonValueKind.Array)
+                            continue;
+
+                        foreach (var error in property.Value.EnumerateArray())
                         {
-                            if (error.ValueKind ==
-                                JsonValueKind.String)
+                            if (error.ValueKind == JsonValueKind.String)
                             {
                                 messages.Add(
-                                    $"{property.Name}: " +
-                                    $"{error.GetString()}");
+                                    $"{property.Name}: {error.GetString()}");
                             }
                         }
                     }
 
-
                     if (messages.Count > 0)
-                    {
-                        return new InvalidOperationException(
-                            string.Join(
-                                Environment.NewLine,
-                                messages));
-                    }
-                }
-
-
-                // -------------------------------------------------
-                // NORMAL API ERROR
-                // -------------------------------------------------
-
-                if (root.TryGetProperty(
-                        "message",
-                        out var message))
-                {
-                    var messageText =
-                        message.GetString();
-
-
-                    if (!string.IsNullOrWhiteSpace(
-                            messageText))
-                    {
-                        return new InvalidOperationException(
-                            messageText);
-                    }
-                }
-
-
-                if (root.TryGetProperty(
-                        "title",
-                        out var title))
-                {
-                    var titleText =
-                        title.GetString();
-
-
-                    if (!string.IsNullOrWhiteSpace(
-                            titleText))
-                    {
-                        return new InvalidOperationException(
-                            titleText);
-                    }
+                        detail = string.Join(
+                            Environment.NewLine,
+                            messages);
                 }
             }
             catch (JsonException)
             {
-                // Response wasn't JSON.
+                // The server did not return JSON.
             }
         }
 
+        var message = detail ?? title ??
+            $"Authentication request failed ({(int)response.StatusCode}).";
 
         return response.StatusCode switch
         {
             HttpStatusCode.Unauthorized =>
-                new UnauthorizedAccessException(
-                    "Unauthorized request."),
+                new UnauthorizedAccessException(message),
 
             HttpStatusCode.BadRequest =>
-                new InvalidOperationException(
-                    "Invalid request."),
+                new ArgumentException(message),
 
             HttpStatusCode.Conflict =>
-                new InvalidOperationException(
-                    "The request conflicts with existing data."),
+                new InvalidOperationException(message),
 
-            _ =>
-                new HttpRequestException(
-                    $"Authentication request failed " +
-                    $"({(int)response.StatusCode}).")
+            HttpStatusCode.NotFound =>
+                new KeyNotFoundException(message),
+
+            HttpStatusCode.Forbidden =>
+                new UnauthorizedAccessException(message),
+
+            _ => new HttpRequestException(
+                message,
+                null,
+                response.StatusCode)
         };
     }
-}
 
+    private static string? ReadString(
+        JsonElement element,
+        string propertyName)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+            return null;
+
+        if (!element.TryGetProperty(propertyName, out var property))
+            return null;
+
+        return property.ValueKind == JsonValueKind.String
+            ? property.GetString()
+            : null;
+    }
+}
 
 // =============================================================
 // LOGIN REQUEST
@@ -338,15 +276,11 @@ public sealed class AuthenticationApiService
 public sealed class LoginRequest
 {
     [JsonPropertyName("mobileNumber")]
-    public string MobileNumber { get; set; } =
-        string.Empty;
-
+    public string MobileNumber { get; set; } = string.Empty;
 
     [JsonPropertyName("password")]
-    public string Password { get; set; } =
-        string.Empty;
+    public string Password { get; set; } = string.Empty;
 }
-
 
 // =============================================================
 // REFRESH TOKEN REQUEST
@@ -355,10 +289,8 @@ public sealed class LoginRequest
 public sealed class RefreshTokenRequest
 {
     [JsonPropertyName("refreshToken")]
-    public string RefreshToken { get; set; } =
-        string.Empty;
+    public string RefreshToken { get; set; } = string.Empty;
 }
-
 
 // =============================================================
 // LOGIN RESPONSE
@@ -367,47 +299,32 @@ public sealed class RefreshTokenRequest
 public sealed class LoginResponse
 {
     [JsonPropertyName("accessToken")]
-    public string AccessToken { get; set; } =
-        string.Empty;
-
+    public string AccessToken { get; set; } = string.Empty;
 
     [JsonPropertyName("refreshToken")]
-    public string RefreshToken { get; set; } =
-        string.Empty;
-
+    public string RefreshToken { get; set; } = string.Empty;
 
     [JsonPropertyName("accessTokenExpiresAt")]
     public DateTime AccessTokenExpiresAt { get; set; }
 
-
     [JsonPropertyName("userId")]
     public int UserId { get; set; }
 
-
     [JsonPropertyName("fullName")]
-    public string FullName { get; set; } =
-        string.Empty;
-
+    public string FullName { get; set; } = string.Empty;
 
     [JsonPropertyName("mobileNumber")]
-    public string MobileNumber { get; set; } =
-        string.Empty;
-
+    public string MobileNumber { get; set; } = string.Empty;
 
     [JsonPropertyName("role")]
-    public string Role { get; set; } =
-        string.Empty;
-
+    public string Role { get; set; } = string.Empty;
 
     [JsonPropertyName("clientId")]
     public int ClientId { get; set; }
 
-
     [JsonPropertyName("clientName")]
-    public string ClientName { get; set; } =
-        string.Empty;
+    public string ClientName { get; set; } = string.Empty;
 }
-
 
 // =============================================================
 // REGISTER REQUEST
@@ -416,38 +333,26 @@ public sealed class LoginResponse
 public sealed class RegisterRequest
 {
     [JsonPropertyName("businessName")]
-    public string BusinessName { get; set; } =
-        string.Empty;
-
+    public string BusinessName { get; set; } = string.Empty;
 
     [JsonPropertyName("ownerName")]
-    public string OwnerName { get; set; } =
-        string.Empty;
-
+    public string OwnerName { get; set; } = string.Empty;
 
     [JsonPropertyName("mobileNumber")]
-    public string MobileNumber { get; set; } =
-        string.Empty;
-
+    public string MobileNumber { get; set; } = string.Empty;
 
     [JsonPropertyName("email")]
     public string? Email { get; set; }
 
-
     [JsonPropertyName("city")]
     public string? City { get; set; }
 
-
     [JsonPropertyName("password")]
-    public string Password { get; set; } =
-        string.Empty;
-
+    public string Password { get; set; } = string.Empty;
 
     [JsonPropertyName("otp")]
-    public string Otp { get; set; } =
-        string.Empty;
+    public string Otp { get; set; } = string.Empty;
 }
-
 
 // =============================================================
 // REGISTER RESPONSE
@@ -458,11 +363,8 @@ public sealed class RegisterResponse
     [JsonPropertyName("success")]
     public bool Success { get; set; }
 
-
     [JsonPropertyName("message")]
-    public string Message { get; set; } =
-        string.Empty;
-
+    public string Message { get; set; } = string.Empty;
 
     [JsonPropertyName("userId")]
     public int UserId { get; set; }

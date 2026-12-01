@@ -1,55 +1,28 @@
-﻿using SaraAgro.Mobile.Services.Authentication;
+﻿
+using SaraAgro.Mobile.Services.Authentication;
 
 namespace SaraAgro.Mobile;
 
 public partial class App : Application
 {
-    private readonly AuthSessionService
-        _authSessionService;
-
+    private readonly AuthSessionService _authSessionService;
     private bool _startupCompleted;
 
-
-    // =========================================================
-    // CONSTRUCTOR
-    // =========================================================
-
-    public App(
-        AuthSessionService authSessionService)
+    public App(AuthSessionService authSessionService)
     {
         InitializeComponent();
-
-        _authSessionService =
-            authSessionService;
+        _authSessionService = authSessionService;
     }
-
-
-    // =========================================================
-    // CREATE WINDOW
-    // =========================================================
 
     protected override Window CreateWindow(
         IActivationState? activationState)
     {
-        var shell =
-            new AppShell();
+        var window = new Window(new AppShell());
 
-
-        var window =
-            new Window(shell);
-
-
-        window.Created +=
-            Window_Created;
-
+        window.Created += Window_Created;
 
         return window;
     }
-
-
-    // =========================================================
-    // WINDOW CREATED
-    // =========================================================
 
     private async void Window_Created(
         object? sender,
@@ -58,99 +31,68 @@ public partial class App : Application
         if (_startupCompleted)
             return;
 
-
         _startupCompleted = true;
-
 
         await InitializeApplicationAsync();
     }
-
-
-    // =========================================================
-    // APPLICATION STARTUP
-    // =========================================================
 
     private async Task InitializeApplicationAsync()
     {
         try
         {
-            // Give Shell enough time to finish creating
-            // its initial LoginPage.
+            // Allow Shell to finish initializing.
             await Task.Delay(300);
 
-
-            // -------------------------------------------------
-            // CHECK FOR SAVED SESSION
-            // -------------------------------------------------
-
             var hasSession =
-                await _authSessionService
-                    .HasSessionAsync();
-
-
-            // -------------------------------------------------
-            // NO SAVED SESSION
-            // -------------------------------------------------
+                await _authSessionService.HasSessionAsync();
 
             if (!hasSession)
             {
                 await GoToLoginAsync();
-
                 return;
             }
 
-
-            // -------------------------------------------------
-            // SAVED SESSION EXISTS
-            // -------------------------------------------------
-
             var sessionValid =
-                await _authSessionService
-                    .EnsureValidSessionAsync();
-
+                await _authSessionService.EnsureValidSessionAsync();
 
             if (sessionValid)
             {
                 await GoToDashboardAsync();
-
                 return;
             }
 
+            // The server may be temporarily unavailable.
+            // Preserve credentials; do not destroy the session.
+            if (_authSessionService.LastValidationWasNetworkFailure)
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    "API unavailable. Preserving saved authentication session.");
 
-            // -------------------------------------------------
-            // SESSION INVALID / EXPIRED
-            // -------------------------------------------------
+                await GoToLoginAsync();
+                return;
+            }
 
-            await _authSessionService
-                .ClearSessionAsync();
-
+            // Invalid or expired credentials are handled by
+            // AuthSessionService. Do not clear them a second time.
+            await GoToLoginAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            System.Diagnostics.Debug.WriteLine(
+                "Application startup was cancelled.");
 
             await GoToLoginAsync();
         }
         catch (Exception ex)
         {
-            // Do not show "Session Expired" for every
-            // startup exception.
-            //
-            // If startup session validation itself fails,
-            // clear the local session and show Login.
-
-            await _authSessionService
-                .ClearSessionAsync();
-
-
+            // Unexpected startup errors must not automatically
+            // destroy the user's saved credentials.
             System.Diagnostics.Debug.WriteLine(
                 $"Application startup error: {ex}");
-
 
             await GoToLoginAsync();
         }
     }
-
-
-    // =========================================================
-    // GO TO LOGIN
-    // =========================================================
 
     private static async Task GoToLoginAsync()
     {
@@ -159,17 +101,17 @@ public partial class App : Application
             if (Shell.Current == null)
                 return;
 
+            var currentLocation =
+                Shell.Current.CurrentState.Location.OriginalString;
 
-            if (Shell.Current.CurrentState.Location
-                .OriginalString
-                .Contains("LoginPage"))
+            if (currentLocation.Contains(
+                    "LoginPage",
+                    StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
 
-
-            await Shell.Current.GoToAsync(
-                "//LoginPage");
+            await Shell.Current.GoToAsync("//LoginPage");
         }
         catch (Exception ex)
         {
@@ -178,11 +120,6 @@ public partial class App : Application
         }
     }
 
-
-    // =========================================================
-    // GO TO DASHBOARD
-    // =========================================================
-
     private static async Task GoToDashboardAsync()
     {
         try
@@ -190,9 +127,7 @@ public partial class App : Application
             if (Shell.Current == null)
                 return;
 
-
-            await Shell.Current.GoToAsync(
-                "DashboardPage");
+            await Shell.Current.GoToAsync("DashboardPage");
         }
         catch (Exception ex)
         {
