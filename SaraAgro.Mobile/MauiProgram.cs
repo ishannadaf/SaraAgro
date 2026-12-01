@@ -84,7 +84,7 @@ public static class MauiProgram
 
 
         builder.Services.AddHttpClient<
-            CustomerApiService>(
+            CustomerApiService>(    
             client =>
             {
                 client.BaseAddress =
