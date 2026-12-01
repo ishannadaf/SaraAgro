@@ -122,6 +122,9 @@ public class AuthenticationService : IAuthenticationService
             _dbContext.Clients.Add(client);
             _dbContext.Users.Add(user);
 
+            Console.WriteLine(
+    $"SIGNUP BEFORE SAVE: ClientId={client.Id}, UserClientId={user.ClientId}, NavigationClientId={user.Client?.Id}");
+
             await _dbContext.SaveChangesAsync(cancellationToken);
             Console.WriteLine(
     $"SIGNUP DEBUG: ClientId={client.Id}, UserClientId={user.ClientId}, UserNavigationClientId={user.Client?.Id}");
