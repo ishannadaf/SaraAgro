@@ -266,8 +266,9 @@ public class SaraAgroDbContext : DbContext
                 .IsRequired()
                 .HasMaxLength(150);
 
+            // Mobile number is optional
             entity.Property(x => x.MobileNumber)
-                .IsRequired()
+                .IsRequired(false)
                 .HasMaxLength(20);
 
             entity.Property(x => x.Address)
@@ -285,7 +286,7 @@ public class SaraAgroDbContext : DbContext
                 .HasForeignKey(x => x.RateGroupId)
                 .OnDelete(DeleteBehavior.Restrict);
 
-            // Customer code must be unique within a Client
+            // Customer code must remain unique within a Client
             entity.HasIndex(x => new
             {
                 x.ClientId,
@@ -293,13 +294,7 @@ public class SaraAgroDbContext : DbContext
             })
             .IsUnique();
 
-            // Mobile number should also be unique within a Client
-            entity.HasIndex(x => new
-            {
-                x.ClientId,
-                x.MobileNumber
-            })
-            .IsUnique();
+            // No unique index on MobileNumber
         });
 
         modelBuilder.Entity<MilkDistribution>(entity =>
