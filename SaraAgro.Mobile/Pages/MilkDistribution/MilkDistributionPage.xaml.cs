@@ -1,8 +1,9 @@
-﻿using Microsoft.Maui.Controls.Shapes;
+﻿﻿using Microsoft.Maui.Controls.Shapes;
 using SaraAgro.Mobile.Services.Api.Customer;
 using SaraAgro.Mobile.Services.Api.MilkDistribution;
 using SaraAgro.Mobile.Services.Api.RateMaster;
 using System.Globalization;
+using System.Collections.ObjectModel;
 
 namespace SaraAgro.Mobile.Pages.MilkDistribution;
 
@@ -14,11 +15,26 @@ public partial class MilkDistributionPage : ContentPage
     private bool _suppressSessionReload;
 
     private readonly List<CustomerOption> _customers = new();
-    private readonly List<MilkDistributionResponse> _distributions = new();
+
+    public ObservableCollection<MilkDistributionResponse> Distributions
+    {
+        get;
+    } = new();
+
+    private const int PageSize = 20;
+
+    private int _currentPage = 1;
+    private bool _hasMorePages;
+    private bool _isLoadingMore;
+    private bool _customersLoaded;
+    private bool _isAddFormOpening;
 
     private bool _isLoading;
     private bool _isSaving;
     private bool _isInitializing;
+
+    private CancellationTokenSource? _searchCts;
+    private CancellationTokenSource? _listCts;
 
     public MilkDistributionPage(
     MilkDistributionApiService milkDistributionApiService,
@@ -26,6 +42,7 @@ public partial class MilkDistributionPage : ContentPage
     RateMasterApiService rateMasterApiService)
     {
         InitializeComponent();
+        BindingContext = this;
 
         _milkDistributionApiService =
             milkDistributionApiService;
@@ -54,27 +71,42 @@ public partial class MilkDistributionPage : ContentPage
         await InitializeAndLoadAsync();
     }
 
+    private bool _hasInitialized;
+
     private async Task InitializeAndLoadAsync()
     {
         if (_isLoading)
             return;
 
-        try
+        if (!_hasInitialized)
         {
             _isInitializing = true;
-
-            DistributionDatePicker.Date =
-                DateTime.Today;
-
-            SessionPicker.SelectedIndex = 0;
-        }
-        finally
-        {
-            _isInitializing = false;
+            try
+            {
+                DistributionDatePicker.Date = DateTime.Today;
+                SessionPicker.SelectedIndex = 0;
+                _hasInitialized = true;
+            }
+            finally
+            {
+                _isInitializing = false;
+            }
         }
 
         await LoadAsync();
     }
+
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        _searchCts?.Cancel();
+        _listCts?.Cancel();
+    }
+
+    // =========================================================
+    // INITIAL LOAD
+    // =========================================================
+
 
     // =========================================================
     // INITIAL LOAD
@@ -88,50 +120,42 @@ public partial class MilkDistributionPage : ContentPage
         try
         {
             _isLoading = true;
-
             DistributionRefreshView.IsRefreshing = true;
 
-            var selectedDate =
-                (DistributionDatePicker.Date ?? DateTime.Today).Date;
+            var selectedDate = (DistributionDatePicker.Date ?? DateTime.Today).Date;
+            var selectedSession = GetSelectedSessionCode();
 
-            var selectedSession =
-                GetSelectedSessionCode();
-
-            await LoadCustomersAsync();
-
-            await LoadDistributionsAsync(
-                selectedDate,
-                selectedSession);
-
-            await LoadSummaryAsync(
-                selectedDate);
+            await LoadDistributionsAsync(selectedDate, selectedSession);
+            await LoadSummaryAsync(selectedDate);
+        }
+        catch (OperationCanceledException)
+        {
+            // A newer filter/search request superseded this request.
         }
         catch (UnauthorizedAccessException ex)
         {
-            await ShowSessionExpiredAsync(
-                ex.Message);
+            await ShowSessionExpiredAsync(ex.Message);
         }
         catch (Exception ex)
         {
-            await DisplayAlertAsync(
-                "Unable to Load",
-                ex.Message,
-                "OK");
+            await DisplayAlertAsync("Unable to Load", ex.Message, "OK");
         }
         finally
         {
             _isLoading = false;
-
             DistributionRefreshView.IsRefreshing = false;
         }
     }
 
     // =========================================================
-    // LOAD CUSTOMERS
+    // LOAD CUSTOMERS LAZILY
     // =========================================================
 
     private async Task LoadCustomersAsync()
     {
+        if (_customersLoaded)
+            return;
+
         var customers =
             await _customerApiService.GetCustomersAsync();
 
@@ -141,52 +165,134 @@ public partial class MilkDistributionPage : ContentPage
                      .Where(x => x.IsActive)
                      .OrderBy(x => x.FullName))
         {
-            _customers.Add(
-                new CustomerOption
-                {
-                    Id = customer.Id,
-
-                    Code = customer.CustomerCode,
-
-                    Name = customer.FullName,
-
-                    Mobile = customer.MobileNumber,
-
-                    RateGroupId = customer.RateGroupId,
-
-                    RateGroupName =
-                        customer.RateGroupName
-                });
+            _customers.Add(new CustomerOption
+            {
+                Id = customer.Id,
+                Code = customer.CustomerCode,
+                Name = customer.FullName,
+                Mobile = customer.MobileNumber ?? string.Empty,
+                RateGroupId = customer.RateGroupId,
+                RateGroupName = customer.RateGroupName
+            });
         }
+
+        _customersLoaded = true;
     }
 
     // =========================================================
-    // LOAD DISTRIBUTIONS
+    // LOAD FIRST PAGE
     // =========================================================
 
     private async Task LoadDistributionsAsync(
-    DateTime date,
-    string session)
+        DateTime date,
+        string session,
+        CancellationToken externalCancellationToken = default)
     {
-        var search =
-            string.IsNullOrWhiteSpace(SearchBar.Text)
+        _listCts?.Cancel();
+        _listCts?.Dispose();
+
+        _listCts = CancellationTokenSource.CreateLinkedTokenSource(
+            externalCancellationToken);
+
+        var token = _listCts.Token;
+        var search = string.IsNullOrWhiteSpace(SearchBar.Text)
+            ? null
+            : SearchBar.Text.Trim();
+
+        _currentPage = 1;
+        _hasMorePages = false;
+        _isLoadingMore = false;
+
+        var result = await _milkDistributionApiService.GetDistributionsPageAsync(
+            date: date,
+            session: session,
+            search: search,
+            pageNumber: 1,
+            pageSize: PageSize,
+            cancellationToken: token);
+
+        token.ThrowIfCancellationRequested();
+
+        await MainThread.InvokeOnMainThreadAsync(() =>
+        {
+            Distributions.Clear();
+
+            foreach (var item in result.Items ?? new List<MilkDistributionResponse>())
+                Distributions.Add(item);
+
+            _currentPage = Math.Max(1, result.PageNumber);
+            _hasMorePages = result.HasNextPage;
+        });
+    }
+
+    // =========================================================
+    // LOAD NEXT PAGE
+    // =========================================================
+
+    private async void LoadMoreDistributions(object? sender, EventArgs e)
+    {
+        await LoadNextPageAsync();
+    }
+
+    private async Task LoadNextPageAsync()
+    {
+        if (_isLoadingMore || !_hasMorePages || _listCts == null ||
+            _listCts.IsCancellationRequested)
+            return;
+
+        _isLoadingMore = true;
+        var token = _listCts.Token;
+
+        try
+        {
+            var date = (DistributionDatePicker.Date ?? DateTime.Today).Date;
+            var session = GetSelectedSessionCode();
+            var search = string.IsNullOrWhiteSpace(SearchBar.Text)
                 ? null
                 : SearchBar.Text.Trim();
 
-        var distributions =
-            await _milkDistributionApiService
-                .GetDistributionsAsync(
-                    date,
-                    session,
-                    search);
+            var requestedPage = _currentPage + 1;
 
-        _distributions.Clear();
+            var result = await _milkDistributionApiService.GetDistributionsPageAsync(
+                date: date,
+                session: session,
+                search: search,
+                pageNumber: requestedPage,
+                pageSize: PageSize,
+                cancellationToken: token);
 
-        _distributions.AddRange(
-            distributions);
+            token.ThrowIfCancellationRequested();
 
-        RefreshDistributionList();
+            await MainThread.InvokeOnMainThreadAsync(() =>
+            {
+                foreach (var item in result.Items)
+                {
+                    if (!Distributions.Any(existing => existing.Id == item.Id))
+                        Distributions.Add(item);
+                }
+
+                _currentPage = result.PageNumber;
+                _hasMorePages = result.HasNextPage;
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            // Filter or search changed while this page was loading.
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            await ShowSessionExpiredAsync(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlertAsync("Unable to Load More", ex.Message, "OK");
+        }
+        finally
+        {
+            _isLoadingMore = false;
+        }
     }
+
 
     // =========================================================
     // LOAD SUMMARY
@@ -220,307 +326,58 @@ public partial class MilkDistributionPage : ContentPage
     }
 
     // =========================================================
-    // REFRESH DISTRIBUTION LIST
-    // =========================================================
-
-    private void RefreshDistributionList()
-    {
-        DistributionList.Children.Clear();
-
-        var search =
-            SearchBar.Text?.Trim();
-
-        IEnumerable<MilkDistributionResponse> filtered =
-            _distributions;
-
-        if (!string.IsNullOrWhiteSpace(search))
-        {
-            filtered =
-                filtered.Where(x =>
-                    x.CustomerCode.Contains(
-                        search,
-                        StringComparison.OrdinalIgnoreCase)
-
-                    ||
-
-                    x.CustomerName.Contains(
-                        search,
-                        StringComparison.OrdinalIgnoreCase));
-        }
-
-        var items =
-            filtered
-                .OrderBy(x => x.CustomerName)
-                .ThenBy(x => x.Session)
-                .ToList();
-
-        EmptyState.IsVisible =
-            items.Count == 0;
-
-        foreach (var item in items)
-        {
-            DistributionList.Children.Add(
-                CreateDistributionCard(item));
-        }
-    }
-
-    // =========================================================
-    // DISTRIBUTION CARD
-    // =========================================================
-
-    private View CreateDistributionCard(
-        MilkDistributionResponse item)
-    {
-        var isDark =
-            Application.Current?.RequestedTheme ==
-            AppTheme.Dark;
-
-        var sessionText =
-            item.Session == "M"
-                ? "Morning"
-                : "Evening";
-
-        var milkIcon =
-            item.MilkType == "Cow"
-                ? "🐄"
-                : "🐃";
-
-        var card =
-            new Border
-            {
-                Padding = 14,
-
-                StrokeThickness = 1,
-
-                Stroke =
-                    isDark
-                        ? Color.Parse("#354239")
-                        : Color.Parse("#D8E0D8"),
-
-                BackgroundColor =
-                    isDark
-                        ? Color.Parse("#18201B")
-                        : Colors.White,
-
-                StrokeShape =
-                    new RoundRectangle
-                    {
-                        CornerRadius = 16
-                    }
-            };
-
-        var identity =
-            new VerticalStackLayout
-            {
-                Spacing = 2
-            };
-
-        identity.Children.Add(
-            new Label
-            {
-                Text =
-                    item.CustomerCode,
-
-                FontSize = 10,
-
-                FontAttributes =
-                    FontAttributes.Bold,
-
-                TextColor =
-                    isDark
-                        ? Color.Parse("#8BD79B")
-                        : Color.Parse("#004C22")
-            });
-
-        identity.Children.Add(
-            new Label
-            {
-                Text =
-                    item.CustomerName,
-
-                FontSize = 16,
-
-                FontAttributes =
-                    FontAttributes.Bold
-            });
-
-        identity.Children.Add(
-            new Label
-            {
-                Text =
-                    $"{sessionText}  •  {milkIcon} {item.MilkType}  •  {item.RateGroupName}",
-
-                FontSize = 11,
-
-                Opacity = 0.7
-            });
-
-        var quantityLabel =
-            new Label
-            {
-                Text =
-                    $"{item.Quantity:0.00} L",
-
-                FontSize = 18,
-
-                FontAttributes =
-                    FontAttributes.Bold,
-
-                HorizontalTextAlignment =
-                    TextAlignment.End
-            };
-
-        var infoGrid =
-            new Grid
-            {
-                ColumnDefinitions =
-                {
-                    new ColumnDefinition(
-                        new GridLength(
-                            1,
-                            GridUnitType.Star)),
-
-                    new ColumnDefinition(
-                        GridLength.Auto)
-                },
-
-                ColumnSpacing = 12
-            };
-
-        Grid.SetColumn(
-            identity,
-            0);
-
-        Grid.SetColumn(
-            quantityLabel,
-            1);
-
-        infoGrid.Children.Add(
-            identity);
-
-        infoGrid.Children.Add(
-            quantityLabel);
-
-        var rateLabel =
-            new Label
-            {
-                Text =
-                    $"₹{item.Rate:0.00}/L  •  ₹{item.Amount:0.00}",
-
-                FontSize = 11,
-
-                Opacity = 0.7,
-
-                HorizontalTextAlignment =
-                    TextAlignment.End
-            };
-
-        var rateRow =
-            new Grid
-            {
-                ColumnDefinitions =
-                {
-                    new ColumnDefinition(
-                        new GridLength(
-                            1,
-                            GridUnitType.Star)),
-
-                    new ColumnDefinition(
-                        GridLength.Auto)
-                },
-
-                Margin =
-                    new Thickness(
-                        0,
-                        8,
-                        0,
-                        0)
-            };
-
-        var groupLabel =
-            new Label
-            {
-                Text =
-                    item.RateGroupName,
-
-                FontSize = 11,
-
-                Opacity = 0.65
-            };
-
-        Grid.SetColumn(
-            groupLabel,
-            0);
-
-        Grid.SetColumn(
-            rateLabel,
-            1);
-
-        rateRow.Children.Add(
-            groupLabel);
-
-        rateRow.Children.Add(
-            rateLabel);
-
-        var editButton =
-            new Button
-            {
-                Text =
-                    "Edit Quantity",
-
-                HeightRequest = 36,
-
-                Padding =
-                    new Thickness(
-                        12,
-                        0),
-
-                CornerRadius = 9,
-
-                BackgroundColor =
-                    Colors.Transparent,
-
-                FontSize = 11,
-
-                FontAttributes =
-                    FontAttributes.Bold,
-
-                TextColor =
-                    isDark
-                        ? Color.Parse("#8BD79B")
-                        : Color.Parse("#004C22")
-            };
-
-        editButton.Clicked +=
-            async (_, _) =>
-                await EditDistributionAsync(item);
-
-        card.Content =
-            new VerticalStackLayout
-            {
-                Spacing = 4,
-
-                Children =
-                {
-                    infoGrid,
-                    rateRow,
-                    editButton
-                }
-            };
-
-        return card;
-    }
-
-    // =========================================================
     // ADD
     // =========================================================
+
 
     private async void AddDistributionClicked(
         object? sender,
         EventArgs e)
     {
-        await ShowDistributionFormAsync(null);
+        if (_isAddFormOpening || _isSaving)
+            return; 
+
+        try
+        {
+            _isAddFormOpening = true;
+
+            if (sender is Button addButton)
+                addButton.IsEnabled = false;
+
+            await LoadCustomersAsync();
+
+            if (_customers.Count == 0)
+            {
+                await DisplayAlertAsync(
+                    "Customers",
+                    "No active customers are available.",
+                    "OK");
+
+                return;
+            }
+
+            await ShowDistributionFormAsync(null);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            await ShowSessionExpiredAsync(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlertAsync(
+                "Unable to Open",
+                ex.Message,
+                "OK");
+        }
+        finally
+        {
+            _isAddFormOpening = false;
+
+            if (sender is Button addButton)
+                addButton.IsEnabled = true;
+        }
     }
+
 
     // =========================================================
     // ADD / EDIT FORM
@@ -2096,52 +1953,83 @@ public partial class MilkDistributionPage : ContentPage
     // EDIT
     // =========================================================
 
+
     private async Task EditDistributionAsync(
         MilkDistributionResponse item)
     {
-        await ShowDistributionFormAsync(
-            item);
+        if (_isAddFormOpening || _isSaving)
+            return;
+
+        try
+        {
+            _isAddFormOpening = true;
+
+            await LoadCustomersAsync();
+
+            await ShowDistributionFormAsync(item);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            await ShowSessionExpiredAsync(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlertAsync(
+                "Unable to Edit",
+                ex.Message,
+                "OK");
+        }
+        finally
+        {
+            _isAddFormOpening = false;
+        }
     }
+
+    private async void EditDistributionClicked(
+        object? sender,
+        EventArgs e)
+    {
+        if (sender is Button button &&
+            button.CommandParameter is MilkDistributionResponse item)
+        {
+            await EditDistributionAsync(item);
+        }
+    }
+
 
     // =========================================================
     // SEARCH
     // =========================================================
 
-    private void SearchTextChanged(
-        object? sender,
-        TextChangedEventArgs e)
-    {
-        _ = ReloadForSearchAsync();
-    }
 
-
-    private async Task ReloadForSearchAsync()
+    private async void SearchTextChanged(object? sender, TextChangedEventArgs e)
     {
-        if (_isLoading)
-        {
-            return;
-        }
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        _searchCts = new CancellationTokenSource();
+
+        var token = _searchCts.Token;
 
         try
         {
-            var selectedDate =
-                (DistributionDatePicker.Date ?? DateTime.Today).Date;
+            await Task.Delay(350, token);
 
-            var selectedSession =
-                GetSelectedSessionCode();
+            var date = (DistributionDatePicker.Date ?? DateTime.Today).Date;
+            var session = GetSelectedSessionCode();
 
-            await LoadDistributionsAsync(
-                selectedDate,
-                selectedSession);
+            await LoadDistributionsAsync(date, session, token);
+        }
+        catch (OperationCanceledException)
+        {
+            // A newer search superseded this one.
         }
         catch (UnauthorizedAccessException ex)
         {
-            await ShowSessionExpiredAsync(
-                ex.Message);
+            await ShowSessionExpiredAsync(ex.Message);
         }
-        catch
+        catch (Exception ex)
         {
-            // Keep current list while typing.
+            await DisplayAlertAsync("Search Error", ex.Message, "OK");
         }
     }
 
@@ -2150,8 +2038,8 @@ public partial class MilkDistributionPage : ContentPage
     // =========================================================
 
     private async void DistributionDateChanged(
-    object? sender,
-    DateChangedEventArgs e)
+        object? sender,
+        DateChangedEventArgs e)
     {
         if (_isInitializing || _isLoading)
             return;
@@ -2163,11 +2051,9 @@ public partial class MilkDistributionPage : ContentPage
     // SESSION
     // =========================================================
 
-    private async void SessionChanged(
-    object? sender,
-    EventArgs e)
+    private async void SessionChanged(object? sender, EventArgs e)
     {
-        if (_isInitializing || _isLoading)
+        if (_isInitializing || _isLoading || _suppressSessionReload)
             return;
 
         await ReloadCurrentSelectionAsync();
@@ -2181,38 +2067,29 @@ public partial class MilkDistributionPage : ContentPage
         try
         {
             _isLoading = true;
-
             DistributionRefreshView.IsRefreshing = true;
 
-            var date =
-                (DistributionDatePicker.Date ?? DateTime.Today).Date;
+            var date = (DistributionDatePicker.Date ?? DateTime.Today).Date;
+            var session = GetSelectedSessionCode();
 
-            var session =
-                GetSelectedSessionCode();
-
-            await LoadDistributionsAsync(
-                date,
-                session);
-
-            await LoadSummaryAsync(
-                date);
+            await LoadDistributionsAsync(date, session);
+            await LoadSummaryAsync(date);
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded request.
         }
         catch (UnauthorizedAccessException ex)
         {
-            await ShowSessionExpiredAsync(
-                ex.Message);
+            await ShowSessionExpiredAsync(ex.Message);
         }
         catch (Exception ex)
         {
-            await DisplayAlertAsync(
-                "Unable to Refresh",
-                ex.Message,
-                "OK");
+            await DisplayAlertAsync("Unable to Refresh", ex.Message, "OK");
         }
         finally
         {
             _isLoading = false;
-
             DistributionRefreshView.IsRefreshing = false;
         }
     }

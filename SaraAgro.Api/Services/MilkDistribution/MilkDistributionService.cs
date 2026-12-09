@@ -1,9 +1,9 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using SaraAgro.Api.Data;
 using SaraAgro.Api.DTOs.MilkDistribution;
 using SaraAgro.Api.Interfaces.MilkDistribution;
 using MilkDistributionModel = SaraAgro.Api.Models.MilkDistribution;
-
+using SaraAgro.Api.DTOs.Common;
 namespace SaraAgro.Api.Services.MilkDistribution;
 
 public class MilkDistributionService : IMilkDistributionService
@@ -296,6 +296,112 @@ public class MilkDistributionService : IMilkDistributionService
     }
 
 
+    public async Task<PagedResponse<MilkDistributionResponse>>
+        GetDistributionsPageAsync(
+            int clientId,
+            DateTime? date,
+            string? session,
+            string? search,
+            int pageNumber,
+            int pageSize,
+            CancellationToken cancellationToken = default)
+    {
+        // 1. Validate pagination
+        pageNumber = Math.Max(1, pageNumber);
+        pageSize = Math.Clamp(pageSize, 1, 100);
+
+        // 2. Build base query with tenant isolation
+        var query = _dbContext.MilkDistributions
+            .AsNoTracking()
+            .Where(x => x.ClientId == clientId);
+
+        // 3. Date filter
+        if (date.HasValue)
+        {
+            var distributionDate = date.Value.Date;
+
+            query = query.Where(
+                x => x.DistributionDate == distributionDate);
+        }
+
+        // 4. Session filter
+        if (!string.IsNullOrWhiteSpace(session))
+        {
+            var normalizedSession =
+                session.Trim().ToUpperInvariant();
+
+            if (normalizedSession != "M" &&
+                normalizedSession != "E")
+            {
+                throw new ArgumentException(
+                    "Session must be M or E.");
+            }
+
+            query = query.Where(
+                x => x.Session == normalizedSession);
+        }
+
+        // 5. Search filter
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var searchTerm = search.Trim();
+
+            query = query.Where(x =>
+                x.Customer != null &&
+                (
+                    x.Customer.CustomerCode.Contains(searchTerm) ||
+                    x.Customer.FullName.Contains(searchTerm) ||
+                    (x.Customer.MobileNumber != null &&
+                     x.Customer.MobileNumber.Contains(searchTerm))
+                ));
+        }
+
+        // 6. Get total matching records
+        var totalCount = await query.CountAsync(
+            cancellationToken);
+
+        // 7. Calculate pagination
+        var totalPages = (int)Math.Ceiling(
+            totalCount / (double)pageSize);
+
+        // 8. Fetch only the requested page
+        var items = await query
+            .OrderBy(x => x.DistributionDate)
+            .ThenBy(x => x.Session == "M" ? 0 : 1)
+            .ThenBy(x => x.Customer!.CustomerCode)
+            .ThenBy(x => x.Id)
+            .Skip((pageNumber - 1) * pageSize)
+            .Take(pageSize)
+            .Select(x => new MilkDistributionResponse
+            {
+                Id = x.Id,
+                CustomerId = x.CustomerId,
+                CustomerCode = x.Customer!.CustomerCode,
+                CustomerName = x.Customer.FullName,
+                DistributionDate = x.DistributionDate,
+                Session = x.Session,
+                MilkType = x.MilkType,
+                Quantity = x.Quantity,
+                Rate = x.Rate,
+                Amount = x.Amount,
+                RateMasterId = x.RateMasterId,
+                RateGroupId = x.RateMaster!.RateGroupId,
+                RateGroupName = x.RateMaster!.RateGroup!.Name
+            })
+            .ToListAsync(cancellationToken);
+
+        // 9. Return paginated response
+        return new PagedResponse<MilkDistributionResponse>
+        {
+            Items = items,
+            PageNumber = pageNumber,
+            PageSize = pageSize,
+            TotalCount = totalCount,
+            TotalPages = totalPages
+        };
+    }
+
+
     // =========================================================
     // GET DISTRIBUTIONS
     // =========================================================
@@ -428,6 +534,9 @@ public class MilkDistributionService : IMilkDistributionService
                 })
             .ToListAsync(
                 cancellationToken);
+
+
+
     }
 
 
@@ -552,141 +661,62 @@ public class MilkDistributionService : IMilkDistributionService
     // DAILY SUMMARY
     // =========================================================
 
+
     public async Task<MilkDistributionSummaryResponse>
         GetDailySummaryAsync(
             int clientId,
             DateTime date,
             CancellationToken cancellationToken = default)
     {
-        var distributionDate =
-            date.Date;
+        var distributionDate = date.Date;
 
+        var totals = await _dbContext.MilkDistributions
+            .AsNoTracking()
+            .Where(x =>
+                x.ClientId == clientId &&
+                x.DistributionDate == distributionDate)
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                MorningCow = g.Where(x => x.Session == "M" && x.MilkType == "Cow")
+                    .Sum(x => (decimal?)x.Quantity) ?? 0m,
+                MorningBuffalo = g.Where(x => x.Session == "M" && x.MilkType == "Buffalo")
+                    .Sum(x => (decimal?)x.Quantity) ?? 0m,
+                EveningCow = g.Where(x => x.Session == "E" && x.MilkType == "Cow")
+                    .Sum(x => (decimal?)x.Quantity) ?? 0m,
+                EveningBuffalo = g.Where(x => x.Session == "E" && x.MilkType == "Buffalo")
+                    .Sum(x => (decimal?)x.Quantity) ?? 0m,
+                MorningAmount = g.Where(x => x.Session == "M")
+                    .Sum(x => (decimal?)x.Amount) ?? 0m,
+                EveningAmount = g.Where(x => x.Session == "E")
+                    .Sum(x => (decimal?)x.Amount) ?? 0m
+            })
+            .FirstOrDefaultAsync(cancellationToken);
 
-        var distributions =
-            await _dbContext.MilkDistributions
-                .AsNoTracking()
-                .Where(
-                    x =>
-                        x.ClientId == clientId &&
-                        x.DistributionDate ==
-                        distributionDate)
-                .ToListAsync(
-                    cancellationToken);
-
-
-        var morningCowQuantity =
-            distributions
-                .Where(
-                    x =>
-                        x.Session == "M" &&
-                        x.MilkType == "Cow")
-                .Sum(
-                    x => x.Quantity);
-
-
-        var morningBuffaloQuantity =
-            distributions
-                .Where(
-                    x =>
-                        x.Session == "M" &&
-                        x.MilkType == "Buffalo")
-                .Sum(
-                    x => x.Quantity);
-
-
-        var eveningCowQuantity =
-            distributions
-                .Where(
-                    x =>
-                        x.Session == "E" &&
-                        x.MilkType == "Cow")
-                .Sum(
-                    x => x.Quantity);
-
-
-        var eveningBuffaloQuantity =
-            distributions
-                .Where(
-                    x =>
-                        x.Session == "E" &&
-                        x.MilkType == "Buffalo")
-                .Sum(
-                    x => x.Quantity);
-
-
-        var morningTotalQuantity =
-            morningCowQuantity +
-            morningBuffaloQuantity;
-
-
-        var eveningTotalQuantity =
-            eveningCowQuantity +
-            eveningBuffaloQuantity;
-
-
-        var totalQuantity =
-            morningTotalQuantity +
-            eveningTotalQuantity;
-
-
-        var morningAmount =
-            distributions
-                .Where(
-                    x => x.Session == "M")
-                .Sum(
-                    x => x.Amount);
-
-
-        var eveningAmount =
-            distributions
-                .Where(
-                    x => x.Session == "E")
-                .Sum(
-                    x => x.Amount);
-
-
-        var totalAmount =
-            morningAmount +
-            eveningAmount;
-
+        var morningCow = totals?.MorningCow ?? 0m;
+        var morningBuffalo = totals?.MorningBuffalo ?? 0m;
+        var eveningCow = totals?.EveningCow ?? 0m;
+        var eveningBuffalo = totals?.EveningBuffalo ?? 0m;
+        var morningAmount = totals?.MorningAmount ?? 0m;
+        var eveningAmount = totals?.EveningAmount ?? 0m;
+        var morningTotal = morningCow + morningBuffalo;
+        var eveningTotal = eveningCow + eveningBuffalo;
 
         return new MilkDistributionSummaryResponse
         {
-            Date =
-                distributionDate,
-
-            MorningCowQuantity =
-                morningCowQuantity,
-
-            MorningBuffaloQuantity =
-                morningBuffaloQuantity,
-
-            EveningCowQuantity =
-                eveningCowQuantity,
-
-            EveningBuffaloQuantity =
-                eveningBuffaloQuantity,
-
-            MorningTotalQuantity =
-                morningTotalQuantity,
-
-            EveningTotalQuantity =
-                eveningTotalQuantity,
-
-            TotalQuantity =
-                totalQuantity,
-
-            MorningAmount =
-                morningAmount,
-
-            EveningAmount =
-                eveningAmount,
-
-            TotalAmount =
-                totalAmount
+            Date = distributionDate,
+            MorningCowQuantity = morningCow,
+            MorningBuffaloQuantity = morningBuffalo,
+            EveningCowQuantity = eveningCow,
+            EveningBuffaloQuantity = eveningBuffalo,
+            MorningTotalQuantity = morningTotal,
+            EveningTotalQuantity = eveningTotal,
+            TotalQuantity = morningTotal + eveningTotal,
+            MorningAmount = morningAmount,
+            EveningAmount = eveningAmount,
+            TotalAmount = morningAmount + eveningAmount
         };
     }
-
 
     // =========================================================
     // UPDATE DISTRIBUTION
@@ -826,129 +856,56 @@ public class MilkDistributionService : IMilkDistributionService
     // MONTHLY SUMMARY
     // =========================================================
 
+
     public async Task<MilkDistributionMonthlySummaryResponse>
         GetMonthlySummaryAsync(
             int clientId,
             DateTime month,
             CancellationToken cancellationToken = default)
     {
-        var monthStart =
-            new DateTime(
-                month.Year,
-                month.Month,
-                1);
+        var monthStart = new DateTime(month.Year, month.Month, 1);
+        var monthEnd = monthStart.AddMonths(1);
 
-        var monthEnd =
-            monthStart.AddMonths(1);
+        var query = _dbContext.MilkDistributions
+            .AsNoTracking()
+            .Where(x =>
+                x.ClientId == clientId &&
+                x.DistributionDate >= monthStart &&
+                x.DistributionDate < monthEnd);
 
+        var totals = await query
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                CowQuantity = g.Where(x => x.MilkType == "Cow")
+                    .Sum(x => (decimal?)x.Quantity) ?? 0m,
+                BuffaloQuantity = g.Where(x => x.MilkType == "Buffalo")
+                    .Sum(x => (decimal?)x.Quantity) ?? 0m,
+                TotalAmount = g.Sum(x => (decimal?)x.Amount) ?? 0m,
+                DaysRecorded = g.Select(x => x.DistributionDate)
+                    .Distinct()
+                    .Count()
+            })
+            .FirstOrDefaultAsync(cancellationToken);
 
-        // ---------------------------------------------------------
-        // DISTRIBUTIONS FOR THIS MONTH
-        // ---------------------------------------------------------
+        var activeCustomerCount = await _dbContext.Customers
+            .AsNoTracking()
+            .CountAsync(
+                x => x.ClientId == clientId && x.IsActive,
+                cancellationToken);
 
-        var distributions =
-            await _dbContext.MilkDistributions
-                .AsNoTracking()
-                .Where(
-                    x =>
-                        x.ClientId == clientId &&
-                        x.DistributionDate >= monthStart &&
-                        x.DistributionDate < monthEnd)
-                .ToListAsync(
-                    cancellationToken);
-
-
-        // ---------------------------------------------------------
-        // CUSTOMER COUNT
-        // ---------------------------------------------------------
-
-        var activeCustomerCount =
-            await _dbContext.Customers
-                .AsNoTracking()
-                .CountAsync(
-                    x =>
-                        x.ClientId == clientId &&
-                        x.IsActive,
-                    cancellationToken);
-
-
-        // ---------------------------------------------------------
-        // MILK TOTALS
-        // ---------------------------------------------------------
-
-        var cowQuantity =
-            distributions
-                .Where(
-                    x =>
-                        string.Equals(
-                            x.MilkType,
-                            "Cow",
-                            StringComparison.OrdinalIgnoreCase))
-                .Sum(
-                    x => x.Quantity);
-
-
-        var buffaloQuantity =
-            distributions
-                .Where(
-                    x =>
-                        string.Equals(
-                            x.MilkType,
-                            "Buffalo",
-                            StringComparison.OrdinalIgnoreCase))
-                .Sum(
-                    x => x.Quantity);
-
-
-        var totalQuantity =
-            cowQuantity +
-            buffaloQuantity;
-
-
-        var totalAmount =
-            distributions
-                .Sum(
-                    x => x.Amount);
-
-
-        // ---------------------------------------------------------
-        // DAYS WITH DISTRIBUTION
-        // ---------------------------------------------------------
-
-        var daysRecorded =
-            distributions
-                .Select(
-                    x => x.DistributionDate.Date)
-                .Distinct()
-                .Count();
-
-
-        // ---------------------------------------------------------
-        // RESPONSE
-        // ---------------------------------------------------------
+        var cowQuantity = totals?.CowQuantity ?? 0m;
+        var buffaloQuantity = totals?.BuffaloQuantity ?? 0m;
 
         return new MilkDistributionMonthlySummaryResponse
         {
-            Month =
-                monthStart,
-
-            ActiveCustomerCount =
-                activeCustomerCount,
-
-            CowQuantity =
-                cowQuantity,
-
-            BuffaloQuantity =
-                buffaloQuantity,
-
-            TotalQuantity =
-                totalQuantity,
-
-            TotalAmount =
-                totalAmount,
-
-            DaysRecorded =
-                daysRecorded
+            Month = monthStart,
+            ActiveCustomerCount = activeCustomerCount,
+            CowQuantity = cowQuantity,
+            BuffaloQuantity = buffaloQuantity,
+            TotalQuantity = cowQuantity + buffaloQuantity,
+            TotalAmount = totals?.TotalAmount ?? 0m,
+            DaysRecorded = totals?.DaysRecorded ?? 0
         };
     }
 }

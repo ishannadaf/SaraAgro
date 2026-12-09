@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using SaraAgro.Api.Models;
 
 namespace SaraAgro.Api.Data;
@@ -73,6 +73,14 @@ public class SaraAgroDbContext : DbContext
             })
             .IsUnique();
 
+            // Supports customer-ledger bill date filtering.
+            entity.HasIndex(x => new
+            {
+                x.ClientId,
+                x.CustomerId,
+                x.ToDate
+            });
+
             entity.HasOne(x => x.Client)
                 .WithMany()
                 .HasForeignKey(x => x.ClientId)
@@ -121,6 +129,21 @@ public class SaraAgroDbContext : DbContext
             {
                 x.ClientId,
                 x.BillId
+            });
+
+            // Supports customer-ledger payment date ranges.
+            entity.HasIndex(x => new
+            {
+                x.ClientId,
+                x.CustomerId,
+                x.PaymentDate
+            });
+
+            // Supports dashboard daily/monthly collection totals.
+            entity.HasIndex(x => new
+            {
+                x.ClientId,
+                x.PaymentDate
             });
         });
 
@@ -293,6 +316,14 @@ public class SaraAgroDbContext : DbContext
                 x.CustomerCode
             })
             .IsUnique();
+
+            // Supports active-customer counts and active customer lists.
+            entity.HasIndex(x => new
+            {
+                x.ClientId,
+                x.IsActive,
+                x.CustomerCode
+            });
 
             // No unique index on MobileNumber
         });

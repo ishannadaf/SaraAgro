@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -509,24 +509,10 @@ public sealed class ExpenseApiService
     // AUTHORIZATION
     // =========================================================
 
-    private static async Task AddAuthorizationHeaderAsync(
-        HttpRequestMessage request)
-    {
-        var token =
-            await SecureStorage.Default.GetAsync(
-                "access_token");
-
-        if (string.IsNullOrWhiteSpace(token))
-        {
-            throw new UnauthorizedAccessException(
-                "Access token is missing. Please login again.");
-        }
-
-        request.Headers.Authorization =
-            new AuthenticationHeaderValue(
-                "Bearer",
-                token);
-    }
+    private static Task AddAuthorizationHeaderAsync(
+        HttpRequestMessage request,
+        CancellationToken cancellationToken = default)
+    => Task.CompletedTask;
 
 
     // =========================================================

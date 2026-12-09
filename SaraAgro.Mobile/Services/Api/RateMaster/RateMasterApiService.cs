@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -292,27 +292,10 @@ public sealed class RateMasterApiService
     // AUTHORIZATION
     // =========================================================
 
-    private static async Task AddAuthorizationHeaderAsync(
+    private static Task AddAuthorizationHeaderAsync(
         HttpRequestMessage request,
-        CancellationToken cancellationToken)
-    {
-        var accessToken =
-            await SecureStorage.Default.GetAsync(
-                "access_token");
-
-        if (string.IsNullOrWhiteSpace(accessToken))
-        {
-            throw new UnauthorizedAccessException(
-                "Access token is missing from SecureStorage.");
-        }
-
-        request.Headers.Remove(
-            "Authorization");
-
-        request.Headers.TryAddWithoutValidation(
-            "Authorization",
-            $"Bearer {accessToken}");
-    }
+        CancellationToken cancellationToken = default)
+    => Task.CompletedTask;
 
 
     // =========================================================

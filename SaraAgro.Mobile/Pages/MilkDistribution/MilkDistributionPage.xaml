@@ -344,48 +344,147 @@
 
             <!-- LIST -->
 
+
+            <!-- VIRTUALIZED DISTRIBUTION LIST -->
+
             <RefreshView
-                Grid.Row="1"
-                x:Name="DistributionRefreshView"
-                Refreshing="RefreshViewRefreshing">
+    Grid.Row="1"
+    x:Name="DistributionRefreshView"
+    Refreshing="RefreshViewRefreshing">
 
-                <ScrollView>
+                <CollectionView
+        x:Name="DistributionCollectionView"
+        ItemsSource="{Binding Distributions}"
+        SelectionMode="None"
+        ItemsLayout="VerticalList"
+        ItemSizingStrategy="MeasureFirstItem"
+        RemainingItemsThreshold="5"
+        RemainingItemsThresholdReached="LoadMoreDistributions">
 
-                    <VerticalStackLayout
-                        x:Name="DistributionList"
-                        Padding="16,0,16,24"
-                        Spacing="10" />
-
-                </ScrollView>
-
-            </RefreshView>
-
-
-            <!-- EMPTY -->
-
-            <VerticalStackLayout
-                Grid.Row="1"
-                x:Name="EmptyState"
-                IsVisible="False"
-                HorizontalOptions="Center"
+                    <CollectionView.EmptyView>
+                        <VerticalStackLayout
+                Padding="24"
+                Spacing="8"
                 VerticalOptions="Center"
-                Spacing="6">
+                HorizontalOptions="Center">
 
-                <Label
+                            <Label
                     Text="No milk distribution found"
                     FontSize="16"
                     FontAttributes="Bold"
                     HorizontalTextAlignment="Center" />
 
-                <Label
+                            <Label
                     Text="Add today's collection using +"
                     FontSize="12"
                     Opacity="0.65"
                     HorizontalTextAlignment="Center" />
 
-            </VerticalStackLayout>
+                        </VerticalStackLayout>
+                    </CollectionView.EmptyView>
 
-        </Grid>
+                    <CollectionView.ItemTemplate>
+                        <DataTemplate>
+
+                            <Border
+                    Margin="16,0,16,10"
+                    Padding="14"
+                    StrokeThickness="1"
+                    Stroke="{AppThemeBinding Light=#D8E0D8, Dark=#354239}"
+                    BackgroundColor="{AppThemeBinding Light=#FFFFFF, Dark=#18201B}">
+
+                                <Border.StrokeShape>
+                                    <RoundRectangle CornerRadius="16" />
+                                </Border.StrokeShape>
+
+                                <VerticalStackLayout Spacing="7">
+
+                                    <Grid ColumnDefinitions="*,Auto">
+
+                                        <VerticalStackLayout
+                                Grid.Column="0"
+                                Spacing="3">
+
+                                            <Label
+                                    Text="{Binding CustomerCode}"
+                                    FontSize="10"
+                                    FontAttributes="Bold"
+                                    TextColor="{AppThemeBinding Light=#004C22, Dark=#8BD79B}" />
+
+                                            <Label
+                                    Text="{Binding CustomerName}"
+                                    FontSize="16"
+                                    FontAttributes="Bold" />
+
+                                            <Label
+                                    FontSize="11"
+                                    Opacity="0.7">
+
+                                                <Label.FormattedText>
+                                                    <FormattedString>
+                                                        <Span Text="{Binding Session}" />
+                                                        <Span Text=" • " />
+                                                        <Span Text="{Binding MilkType}" />
+                                                        <Span Text=" • " />
+                                                        <Span Text="{Binding RateGroupName}" />
+                                                    </FormattedString>
+                                                </Label.FormattedText>
+
+                                            </Label>
+
+                                        </VerticalStackLayout>
+
+                                        <Label
+                                Grid.Column="1"
+                                Text="{Binding Quantity, StringFormat='{0:F2} L'}"
+                                FontSize="18"
+                                FontAttributes="Bold"
+                                VerticalOptions="Center" />
+
+                                    </Grid>
+
+                                    <Grid ColumnDefinitions="*,Auto">
+
+                                        <Label
+                                Grid.Column="0"
+                                Text="{Binding RateGroupName}"
+                                FontSize="11"
+                                Opacity="0.65" />
+
+                                        <Label
+                                Grid.Column="1"
+                                Text="{Binding Amount, StringFormat='₹{0:F2}'}"
+                                FontSize="12"
+                                FontAttributes="Bold" />
+
+                                    </Grid>
+
+                                    <Label
+                            Text="{Binding Rate, StringFormat='Rate: ₹{0:F2}/L'}"
+                            FontSize="11"
+                            Opacity="0.7" />
+
+                                    <Button
+                            Text="Edit Quantity"
+                            HeightRequest="36"
+                            CornerRadius="9"
+                            FontSize="11"
+                            BackgroundColor="{AppThemeBinding Light=#E6F4EA, Dark=#193522}"
+                            TextColor="{AppThemeBinding Light=#004C22, Dark=#8BD79B}"
+                            CommandParameter="{Binding .}"
+                            Clicked="EditDistributionClicked" />
+
+                                </VerticalStackLayout>
+
+                            </Border>
+
+                        </DataTemplate>
+                    </CollectionView.ItemTemplate>
+
+                </CollectionView>
+
+            </RefreshView>
+</Grid>
 
     </Grid>
 
