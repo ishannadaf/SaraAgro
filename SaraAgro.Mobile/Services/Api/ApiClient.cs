@@ -1,7 +1,8 @@
-﻿namespace SaraAgro.Mobile.Services.Api;
+namespace SaraAgro.Mobile.Services.Api;
 
 public static class ApiClient
 {
+    // Keep the base URL in one place for every typed HttpClient.
     public const string BaseUrl =
-        "http://172.20.0.23:5000/";
+        "https://saraagro-production.up.railway.app/";
 }

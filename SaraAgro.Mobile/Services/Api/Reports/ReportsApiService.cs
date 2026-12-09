@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 
@@ -554,27 +554,10 @@ public sealed class ReportsApiService
     // AUTHORIZATION
     // =========================================================
 
-    private static async Task AddAuthorizationHeaderAsync(
+    private static Task AddAuthorizationHeaderAsync(
         HttpRequestMessage request,
-        CancellationToken cancellationToken)
-    {
-        var token =
-            await SecureStorage.Default.GetAsync(
-                "access_token");
-
-        if (string.IsNullOrWhiteSpace(token))
-        {
-            throw new UnauthorizedAccessException(
-                "Access token is missing. Please login again.");
-        }
-
-        request.Headers.Remove(
-            "Authorization");
-
-        request.Headers.TryAddWithoutValidation(
-            "Authorization",
-            $"Bearer {token}");
-    }
+        CancellationToken cancellationToken = default)
+    => Task.CompletedTask;
 
 
     // =========================================================

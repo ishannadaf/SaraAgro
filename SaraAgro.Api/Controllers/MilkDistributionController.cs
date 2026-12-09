@@ -1,6 +1,7 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SaraAgro.Api.DTOs.MilkDistribution;
+using SaraAgro.Api.DTOs.Common;
 using SaraAgro.Api.Extensions;
 using SaraAgro.Api.Interfaces.MilkDistribution;
 
@@ -45,6 +46,31 @@ public class MilkDistributionController : ControllerBase
     // =========================================================
     // GET DISTRIBUTIONS
     // =========================================================
+
+
+    [HttpGet("paged")]
+    public async Task<ActionResult<PagedResponse<MilkDistributionResponse>>>
+        GetDistributionsPaged(
+            [FromQuery] DateTime? date,
+            [FromQuery] string? session,
+            [FromQuery] string? search,
+            [FromQuery] int pageNumber = 1,
+            [FromQuery] int pageSize = 20,
+            CancellationToken cancellationToken = default)
+    {
+        var clientId = User.GetClientId();
+
+        var result = await _milkDistributionService.GetDistributionsPageAsync(
+            clientId,
+            date,
+            session,
+            search,
+            pageNumber,
+            pageSize,
+            cancellationToken);
+
+        return Ok(result);
+    }
 
     [HttpGet]
     public async Task<ActionResult<List<MilkDistributionResponse>>>

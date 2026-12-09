@@ -1,8 +1,7 @@
-﻿using SaraAgro.Mobile.Pages.Billing;
+using SaraAgro.Mobile.Pages.Billing;
 using SaraAgro.Mobile.Pages.Expenses;
 using SaraAgro.Mobile.Pages.MilkDistribution;
 using SaraAgro.Mobile.Pages.Reports;
-using SaraAgro.Mobile.Services.Api.Customer;
 using SaraAgro.Mobile.Services.Api.MilkDistribution;
 using SaraAgro.Mobile.Services.Api.Reports;
 using SaraAgro.Mobile.Services.Authentication;
@@ -14,7 +13,6 @@ public partial class DashboardPage : ContentPage
     private bool _isLoading;
 
     private MilkDistributionApiService? _milkDistributionApiService;
-    private CustomerApiService? _customerApiService;
     private ReportsApiService? _reportsApiService;
     private AuthSessionService? _authSessionService;
 
@@ -68,7 +66,6 @@ public partial class DashboardPage : ContentPage
             // Give DI one short opportunity to become available
             // when Dashboard is opened directly after Login.
             if (_milkDistributionApiService == null ||
-                _customerApiService == null ||
                 _reportsApiService == null ||
                 _authSessionService == null)
             {
@@ -79,8 +76,8 @@ public partial class DashboardPage : ContentPage
 
 
             if (_milkDistributionApiService == null ||
-                _customerApiService == null ||
-                _reportsApiService == null)
+                _reportsApiService == null ||
+                _authSessionService == null)
             {
                 throw new InvalidOperationException(
                     "Dashboard services could not be initialized.");
@@ -136,10 +133,6 @@ public partial class DashboardPage : ContentPage
                     .GetMonthlySummaryAsync(
                         today);
 
-            var customersTask =
-                _customerApiService
-                    .GetCustomersAsync();
-
             var financialSummaryTask =
                 _reportsApiService
                     .GetFinancialSummaryAsync(
@@ -149,7 +142,6 @@ public partial class DashboardPage : ContentPage
             await Task.WhenAll(
                 todaySummaryTask,
                 monthSummaryTask,
-                customersTask,
                 financialSummaryTask);
 
 
@@ -158,9 +150,6 @@ public partial class DashboardPage : ContentPage
 
             var monthSummary =
                 await monthSummaryTask;
-
-            var customers =
-                await customersTask;
 
             var financialSummary =
                 await financialSummaryTask;
@@ -237,13 +226,11 @@ public partial class DashboardPage : ContentPage
             // ACTIVE CUSTOMERS
             // =================================================
 
-            var activeCustomerCount =
-                customers.Count(
-                    x => x.IsActive);
-
-
+            // Monthly summary already contains the active customer
+            // count calculated in SQL by the API. Do not download
+            // every customer just to display this number.
             CustomerCountLabel.Text =
-                activeCustomerCount.ToString();
+                monthSummary.ActiveCustomerCount.ToString();
 
 
             // =================================================
@@ -350,11 +337,6 @@ public partial class DashboardPage : ContentPage
         _milkDistributionApiService ??=
             services.GetService<
                 MilkDistributionApiService>();
-
-
-        _customerApiService ??=
-            services.GetService<
-                CustomerApiService>();
 
 
         _reportsApiService ??=

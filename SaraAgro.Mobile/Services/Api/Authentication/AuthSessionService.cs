@@ -1,4 +1,3 @@
-﻿
 using System.Globalization;
 using SaraAgro.Mobile.Services.Api.Authentication;
 
@@ -179,6 +178,54 @@ public sealed class AuthSessionService
         {
             LastValidationWasNetworkFailure = true;
             return false;
+        }
+        finally
+        {
+            _refreshLock.Release();
+        }
+    }
+
+
+    // =========================================================
+    // REFRESH AFTER A 401 (CONCURRENT-REQUEST SAFE)
+    // =========================================================
+
+    public async Task<bool> RefreshAfterUnauthorizedAsync(
+        string rejectedAccessToken,
+        CancellationToken cancellationToken = default)
+    {
+        LastValidationWasNetworkFailure = false;
+
+        if (string.IsNullOrWhiteSpace(rejectedAccessToken))
+            return false;
+
+        await _refreshLock.WaitAsync(cancellationToken);
+
+        try
+        {
+            var currentAccessToken = await GetAccessTokenAsync();
+
+            // Another request may already have refreshed the session.
+            // In that case, do not rotate the refresh token a second time.
+            if (!string.IsNullOrWhiteSpace(currentAccessToken) &&
+                !string.Equals(
+                    currentAccessToken,
+                    rejectedAccessToken,
+                    StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            var refreshToken = await GetRefreshTokenAsync();
+            if (string.IsNullOrWhiteSpace(refreshToken))
+            {
+                await ClearSessionAsync();
+                return false;
+            }
+
+            return await RefreshUnderLockAsync(
+                refreshToken,
+                cancellationToken);
         }
         finally
         {

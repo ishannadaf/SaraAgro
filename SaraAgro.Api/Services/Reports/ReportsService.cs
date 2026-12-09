@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using SaraAgro.Api.Data;
 using SaraAgro.Api.DTOs.Reports;
 using SaraAgro.Api.Interfaces.Reports;
@@ -1038,181 +1038,98 @@ public class ReportsService : IReportsService
             DateTime date,
             CancellationToken cancellationToken = default)
     {
-        var reportDate =
-            date.Date;
+        var reportDate = date.Date;
+        var nextDate = reportDate.AddDays(1);
 
-        var nextDate =
-            reportDate.AddDays(1);
+        var monthStart = new DateTime(
+            reportDate.Year,
+            reportDate.Month,
+            1);
 
-        var monthStart =
-            new DateTime(
-                reportDate.Year,
-                reportDate.Month,
-                1);
+        var nextMonth = monthStart.AddMonths(1);
 
-        var nextMonth =
-            monthStart.AddMonths(1);
-
-
-        // =====================================================
-        // TODAY'S REVENUE
-        //
-        // Revenue is based on milk distribution/billing amount.
-        // =====================================================
-
-        var todayRevenue =
-            await _dbContext.MilkDistributions
-                .AsNoTracking()
-                .Where(
-                    x =>
-                        x.ClientId == clientId &&
+        // One aggregate query for both today's and this month's revenue.
+        var distributionTotals = await _dbContext.MilkDistributions
+            .AsNoTracking()
+            .Where(x =>
+                x.ClientId == clientId &&
+                x.DistributionDate >= monthStart &&
+                x.DistributionDate < nextMonth)
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                Today = g
+                    .Where(x =>
                         x.DistributionDate >= reportDate &&
                         x.DistributionDate < nextDate)
-                .SumAsync(
-                    x => x.Amount,
-                    cancellationToken);
+                    .Sum(x => (decimal?)x.Amount) ?? 0m,
 
+                Month = g.Sum(x => (decimal?)x.Amount) ?? 0m
+            })
+            .FirstOrDefaultAsync(cancellationToken);
 
-        // =====================================================
-        // TODAY'S COLLECTION
-        //
-        // Actual money received from customers.
-        // =====================================================
-
-        var todayCollection =
-            await _dbContext.BillPayments
-                .AsNoTracking()
-                .Where(
-                    x =>
-                        x.ClientId == clientId &&
+        // One aggregate query for both today's and this month's collections.
+        var paymentTotals = await _dbContext.BillPayments
+            .AsNoTracking()
+            .Where(x =>
+                x.ClientId == clientId &&
+                x.PaymentDate >= monthStart &&
+                x.PaymentDate < nextMonth)
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                Today = g
+                    .Where(x =>
                         x.PaymentDate >= reportDate &&
                         x.PaymentDate < nextDate)
-                .SumAsync(
-                    x => x.Amount,
-                    cancellationToken);
+                    .Sum(x => (decimal?)x.Amount) ?? 0m,
 
+                Month = g.Sum(x => (decimal?)x.Amount) ?? 0m
+            })
+            .FirstOrDefaultAsync(cancellationToken);
 
-        // =====================================================
-        // TODAY'S EXPENSE
-        // =====================================================
-
-        var todayExpense =
-            await _dbContext.Expenses
-                .AsNoTracking()
-                .Where(
-                    x =>
-                        x.ClientId == clientId &&
+        // One aggregate query for both today's and this month's expenses.
+        var expenseTotals = await _dbContext.Expenses
+            .AsNoTracking()
+            .Where(x =>
+                x.ClientId == clientId &&
+                x.ExpenseDate >= monthStart &&
+                x.ExpenseDate < nextMonth)
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                Today = g
+                    .Where(x =>
                         x.ExpenseDate >= reportDate &&
                         x.ExpenseDate < nextDate)
-                .SumAsync(
-                    x => x.Amount,
-                    cancellationToken);
+                    .Sum(x => (decimal?)x.Amount) ?? 0m,
 
+                Month = g.Sum(x => (decimal?)x.Amount) ?? 0m
+            })
+            .FirstOrDefaultAsync(cancellationToken);
 
-        // =====================================================
-        // TODAY'S PROFIT
-        // =====================================================
+        var todayRevenue = distributionTotals?.Today ?? 0m;
+        var monthlyRevenue = distributionTotals?.Month ?? 0m;
 
-        var todayProfit =
-            todayRevenue -
-            todayExpense;
+        var todayCollection = paymentTotals?.Today ?? 0m;
+        var monthlyCollection = paymentTotals?.Month ?? 0m;
 
-
-        // =====================================================
-        // MONTHLY REVENUE
-        // =====================================================
-
-        var monthlyRevenue =
-            await _dbContext.MilkDistributions
-                .AsNoTracking()
-                .Where(
-                    x =>
-                        x.ClientId == clientId &&
-                        x.DistributionDate >= monthStart &&
-                        x.DistributionDate < nextMonth)
-                .SumAsync(
-                    x => x.Amount,
-                    cancellationToken);
-
-
-        // =====================================================
-        // MONTHLY COLLECTION
-        // =====================================================
-
-        var monthlyCollection =
-            await _dbContext.BillPayments
-                .AsNoTracking()
-                .Where(
-                    x =>
-                        x.ClientId == clientId &&
-                        x.PaymentDate >= monthStart &&
-                        x.PaymentDate < nextMonth)
-                .SumAsync(
-                    x => x.Amount,
-                    cancellationToken);
-
-
-        // =====================================================
-        // MONTHLY EXPENSE
-        // =====================================================
-
-        var monthlyExpense =
-            await _dbContext.Expenses
-                .AsNoTracking()
-                .Where(
-                    x =>
-                        x.ClientId == clientId &&
-                        x.ExpenseDate >= monthStart &&
-                        x.ExpenseDate < nextMonth)
-                .SumAsync(
-                    x => x.Amount,
-                    cancellationToken);
-
-
-        // =====================================================
-        // MONTHLY PROFIT
-        // =====================================================
-
-        var monthlyProfit =
-            monthlyRevenue -
-            monthlyExpense;
-
-
-        // =====================================================
-        // RESPONSE
-        // =====================================================
+        var todayExpense = expenseTotals?.Today ?? 0m;
+        var monthlyExpense = expenseTotals?.Month ?? 0m;
 
         return new FinancialSummaryResponse
         {
-            Date =
-                reportDate,
+            Date = reportDate,
+            TodayRevenue = todayRevenue,
+            TodayCollection = todayCollection,
+            TodayExpense = todayExpense,
+            TodayProfit = todayRevenue - todayExpense,
 
-            TodayRevenue =
-                todayRevenue,
-
-            TodayCollection =
-                todayCollection,
-
-            TodayExpense =
-                todayExpense,
-
-            TodayProfit =
-                todayProfit,
-
-            Month =
-                monthStart,
-
-            MonthlyRevenue =
-                monthlyRevenue,
-
-            MonthlyCollection =
-                monthlyCollection,
-
-            MonthlyExpense =
-                monthlyExpense,
-
-            MonthlyProfit =
-                monthlyProfit
+            Month = monthStart,
+            MonthlyRevenue = monthlyRevenue,
+            MonthlyCollection = monthlyCollection,
+            MonthlyExpense = monthlyExpense,
+            MonthlyProfit = monthlyRevenue - monthlyExpense
         };
     }
 

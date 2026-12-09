@@ -1,4 +1,5 @@
-﻿using SaraAgro.Api.DTOs.MilkDistribution;
+using SaraAgro.Api.DTOs.MilkDistribution;
+using SaraAgro.Api.DTOs.Common;
 
 namespace SaraAgro.Api.Interfaces.MilkDistribution;
 
@@ -7,6 +8,15 @@ public interface IMilkDistributionService
     Task<MilkDistributionResponse> CreateDistributionAsync(
         int clientId,
         CreateMilkDistributionRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<PagedResponse<MilkDistributionResponse>> GetDistributionsPageAsync(
+        int clientId,
+        DateTime? date,
+        string? session,
+        string? search,
+        int pageNumber,
+        int pageSize,
         CancellationToken cancellationToken = default);
 
     Task<List<MilkDistributionResponse>> GetDistributionsAsync(

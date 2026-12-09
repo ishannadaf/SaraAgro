@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using SaraAgro.Api.Data;
 using SaraAgro.Api.DTOs.Customer;
 using SaraAgro.Api.Interfaces.Customer;
@@ -83,50 +83,39 @@ public class CustomerService : ICustomerService
         }
 
         // -----------------------------------------------------
-        // Get actual milk distributions
-        //
-        // Milk type is NOT taken from Customer anymore.
-        // It comes from each actual distribution.
+        // Aggregate in SQL instead of loading every historical
+        // distribution into application memory.
+        // Use an exclusive upper bound so all times on ToDate
+        // are included if the database stores a time component.
         // -----------------------------------------------------
 
-        var distributions = await _dbContext.MilkDistributions
+        var toExclusive = to.AddDays(1);
+
+        var totals = await _dbContext.MilkDistributions
             .AsNoTracking()
             .Where(x =>
                 x.ClientId == clientId &&
                 x.CustomerId == customerId &&
                 x.DistributionDate >= from &&
-                x.DistributionDate <= to)
-            .ToListAsync(cancellationToken);
+                x.DistributionDate < toExclusive)
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                MorningQuantity = g
+                    .Where(x => x.Session == "M")
+                    .Sum(x => (decimal?)x.Quantity) ?? 0m,
+                EveningQuantity = g
+                    .Where(x => x.Session == "E")
+                    .Sum(x => (decimal?)x.Quantity) ?? 0m,
+                TotalAmount = g
+                    .Sum(x => (decimal?)x.Amount) ?? 0m
+            })
+            .FirstOrDefaultAsync(cancellationToken);
 
-        // -----------------------------------------------------
-        // Morning quantity
-        // -----------------------------------------------------
-
-        var morningQuantity = distributions
-            .Where(x => x.Session == "M")
-            .Sum(x => x.Quantity);
-
-        // -----------------------------------------------------
-        // Evening quantity
-        // -----------------------------------------------------
-
-        var eveningQuantity = distributions
-            .Where(x => x.Session == "E")
-            .Sum(x => x.Quantity);
-
-        // -----------------------------------------------------
-        // Total quantity
-        // -----------------------------------------------------
-
-        var totalQuantity =
-            morningQuantity + eveningQuantity;
-
-        // -----------------------------------------------------
-        // Total amount
-        // -----------------------------------------------------
-
-        var totalAmount = distributions
-            .Sum(x => x.Amount);
+        var morningQuantity = totals?.MorningQuantity ?? 0m;
+        var eveningQuantity = totals?.EveningQuantity ?? 0m;
+        var totalQuantity = morningQuantity + eveningQuantity;
+        var totalAmount = totals?.TotalAmount ?? 0m;
 
         return new CustomerAccountSummaryResponse
         {

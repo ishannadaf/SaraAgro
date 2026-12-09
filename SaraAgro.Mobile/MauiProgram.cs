@@ -1,6 +1,8 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
+using SaraAgro.Mobile.Services.Api;
 using SaraAgro.Mobile.Services.Api.Authentication;
 using SaraAgro.Mobile.Services.Api.Billing;
 using SaraAgro.Mobile.Services.Api.Customer;
@@ -17,9 +19,7 @@ public static class MauiProgram
 {
     public static MauiApp CreateMauiApp()
     {
-        var builder =
-            MauiApp.CreateBuilder();
-
+        var builder = MauiApp.CreateBuilder();
 
         builder
             .UseMauiApp<App>()
@@ -34,114 +34,94 @@ public static class MauiProgram
                     "OpenSansSemibold");
             });
 
+        const string apiBaseUrl = ApiClient.BaseUrl;
 
-        // =====================================================
-        // API BASE URL
-        // =====================================================
+        if (!Uri.TryCreate(
+                apiBaseUrl,
+                UriKind.Absolute,
+                out var apiUri) ||
+            (apiUri.Scheme != Uri.UriSchemeHttps &&
+             apiUri.Scheme != Uri.UriSchemeHttp))
+        {
+            throw new InvalidOperationException(
+                "Invalid API base URL configuration.");
+        }
 
-        const string apiBaseUrl =
-            "https://saraagro-production.up.railway.app/";
-        //const string apiBaseUrl =
-        //    "http://172.20.0.23:5000/";
-
-
-        Console.WriteLine(
-            $"API Base URL: {apiBaseUrl}");
-
-
-        // =====================================================
-        // API SERVICES
-        // =====================================================
-
-        builder.Services.AddHttpClient<
-            AuthenticationApiService>(
+        // Authentication API must NOT use AuthenticatedHttpMessageHandler.
+        // Otherwise refresh requests can recursively trigger refresh.
+        builder.Services.AddHttpClient<AuthenticationApiService>(
             client =>
             {
-                client.BaseAddress =
-                    new Uri(apiBaseUrl);
-
-                client.Timeout =
-                    TimeSpan.FromSeconds(30);
+                client.BaseAddress = apiUri;
+                client.Timeout = TimeSpan.FromSeconds(30);
             });
 
+        // Session service uses AuthenticationApiService for token refresh.
+        builder.Services.AddSingleton<AuthSessionService>();
 
-        builder.Services.AddHttpClient<
-            RateGroupApiService>(
-            client =>
+        // Register the handler as transient for HttpClientFactory.
+        builder.Services.AddTransient<AuthenticatedHttpMessageHandler>();
+
+        // All protected API services use the authentication handler.
+        builder.Services
+            .AddHttpClient<RateGroupApiService>(client =>
             {
-                client.BaseAddress =
-                    new Uri(apiBaseUrl);
-            });
+                client.BaseAddress = apiUri;
+                client.Timeout = TimeSpan.FromSeconds(60);
+            })
+            .AddHttpMessageHandler<AuthenticatedHttpMessageHandler>();
 
-
-        builder.Services.AddHttpClient<
-            RateMasterApiService>(
-            client =>
+        builder.Services
+            .AddHttpClient<RateMasterApiService>(client =>
             {
-                client.BaseAddress =
-                    new Uri(apiBaseUrl);
-            });
+                client.BaseAddress = apiUri;
+                client.Timeout = TimeSpan.FromSeconds(60);
+            })
+            .AddHttpMessageHandler<AuthenticatedHttpMessageHandler>();
 
-
-        builder.Services.AddHttpClient<
-            CustomerApiService>(    
-            client =>
+        builder.Services
+            .AddHttpClient<CustomerApiService>(client =>
             {
-                client.BaseAddress =
-                    new Uri(apiBaseUrl);
-            });
+                client.BaseAddress = apiUri;
+                client.Timeout = TimeSpan.FromSeconds(60);
+            })
+            .AddHttpMessageHandler<AuthenticatedHttpMessageHandler>();
 
-
-        builder.Services.AddHttpClient<
-            MilkDistributionApiService>(
-            client =>
+        builder.Services
+            .AddHttpClient<MilkDistributionApiService>(client =>
             {
-                client.BaseAddress =
-                    new Uri(apiBaseUrl);
-            });
+                client.BaseAddress = apiUri;
+                client.Timeout = TimeSpan.FromSeconds(60);
+            })
+            .AddHttpMessageHandler<AuthenticatedHttpMessageHandler>();
 
-
-        builder.Services.AddHttpClient<
-            BillingApiService>(
-            client =>
+        builder.Services
+            .AddHttpClient<BillingApiService>(client =>
             {
-                client.BaseAddress =
-                    new Uri(apiBaseUrl);
-            });
+                client.BaseAddress = apiUri;
+                client.Timeout = TimeSpan.FromSeconds(60);
+            })
+            .AddHttpMessageHandler<AuthenticatedHttpMessageHandler>();
 
-        builder.Services.AddHttpClient<
-            ReportsApiService>(
-            client =>
+        builder.Services
+            .AddHttpClient<ReportsApiService>(client =>
             {
-                client.BaseAddress =
-                    new Uri(apiBaseUrl);
-            });
+                client.BaseAddress = apiUri;
+                client.Timeout = TimeSpan.FromSeconds(60);
+            })
+            .AddHttpMessageHandler<AuthenticatedHttpMessageHandler>();
 
-        builder.Services.AddHttpClient<
-            ExpenseApiService>(
-            client =>
+        builder.Services
+            .AddHttpClient<ExpenseApiService>(client =>
             {
-                client.BaseAddress =
-                    new Uri(apiBaseUrl);
-            });
-
-
-        // =====================================================
-        // AUTH SESSION
-        // =====================================================
-
-        builder.Services.AddSingleton<
-            AuthSessionService>();
-
-
-        // =====================================================
-        // DEBUG LOGGING
-        // =====================================================
+                client.BaseAddress = apiUri;
+                client.Timeout = TimeSpan.FromSeconds(60);
+            })
+            .AddHttpMessageHandler<AuthenticatedHttpMessageHandler>();
 
 #if DEBUG
         builder.Logging.AddDebug();
 #endif
-
 
         return builder.Build();
     }

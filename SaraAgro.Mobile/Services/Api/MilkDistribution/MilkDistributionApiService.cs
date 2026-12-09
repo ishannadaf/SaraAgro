@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -18,6 +18,49 @@ public sealed class MilkDistributionApiService
     public MilkDistributionApiService(HttpClient httpClient)
     {
         _httpClient = httpClient;
+    }
+
+
+    public async Task<PagedResponse<MilkDistributionResponse>>
+        GetDistributionsPageAsync(
+            DateTime? date = null,
+            string? session = null,
+            string? search = null,
+            int pageNumber = 1,
+            int pageSize = 20,
+            CancellationToken cancellationToken = default)
+    {
+        pageNumber = Math.Max(1, pageNumber);
+        pageSize = Math.Clamp(pageSize, 1, 100);
+
+        var query = new List<string>
+        {
+            $"pageNumber={pageNumber}",
+            $"pageSize={pageSize}"
+        };
+
+        if (date.HasValue)
+            query.Add($"date={Uri.EscapeDataString(date.Value.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))}");
+
+        if (!string.IsNullOrWhiteSpace(session))
+            query.Add($"session={Uri.EscapeDataString(session.Trim().ToUpperInvariant())}");
+
+        if (!string.IsNullOrWhiteSpace(search))
+            query.Add($"search={Uri.EscapeDataString(search.Trim())}");
+
+        var url = "api/MilkDistribution/paged?" + string.Join("&", query);
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        using var response = await _httpClient.SendAsync(request, cancellationToken);
+
+        if (!response.IsSuccessStatusCode)
+            throw await CreateApiExceptionAsync(response, cancellationToken);
+
+        return await response.Content.ReadFromJsonAsync<
+            PagedResponse<MilkDistributionResponse>>(
+                JsonOptions,
+                cancellationToken)
+            ?? throw new InvalidOperationException(
+                "The server returned an empty paginated distribution response.");
     }
 
     public async Task<List<MilkDistributionResponse>> GetDistributionsAsync(
@@ -315,23 +358,10 @@ public sealed class MilkDistributionApiService
             cancellationToken);
     }
 
-    private static async Task AddAuthorizationHeaderAsync(
-        HttpRequestMessage request)
-    {
-        var token =
-            await SecureStorage.Default.GetAsync("access_token");
-
-        if (string.IsNullOrWhiteSpace(token))
-        {
-            throw new UnauthorizedAccessException(
-                "Access token is missing. Please login again.");
-        }
-
-        request.Headers.Remove("Authorization");
-        request.Headers.TryAddWithoutValidation(
-            "Authorization",
-            $"Bearer {token}");
-    }
+    private static Task AddAuthorizationHeaderAsync(
+        HttpRequestMessage request,
+        CancellationToken cancellationToken = default)
+    => Task.CompletedTask;
 
     private static async Task<Exception> CreateApiExceptionAsync(
         HttpResponseMessage response,

@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 
@@ -306,25 +306,10 @@ public class BillingApiService
     // AUTHORIZATION
     // =========================================================
 
-    private async Task AddAuthorizationHeaderAsync(
+    private static Task AddAuthorizationHeaderAsync(
         HttpRequestMessage request,
-        CancellationToken cancellationToken)
-    {
-        var token =
-            await SecureStorage.Default.GetAsync(
-                "access_token");
-
-        if (string.IsNullOrWhiteSpace(token))
-        {
-            throw new UnauthorizedAccessException(
-                "Your session has expired. Please login again.");
-        }
-
-        request.Headers.Authorization =
-            new System.Net.Http.Headers.AuthenticationHeaderValue(
-                "Bearer",
-                token);
-    }
+        CancellationToken cancellationToken = default)
+    => Task.CompletedTask;
 
     // =========================================================
     // API ERROR
