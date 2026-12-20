@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using SaraAgro.Api.Data;
 using SaraAgro.Api.DTOs.Customer;
+using SaraAgro.Api.DTOs.Common;
 using SaraAgro.Api.Interfaces.Customer;
 using CustomerModel = SaraAgro.Api.Models.Customer;
 
@@ -226,6 +227,69 @@ public class CustomerService : ICustomerService
 
 
     // =========================================================
+    // PAGED CUSTOMER SEARCH
+    // =========================================================
+
+    public async Task<PagedResponse<CustomerResponse>> GetCustomersPageAsync(
+        int clientId,
+        string? search,
+        int pageNumber,
+        int pageSize,
+        CancellationToken cancellationToken = default)
+    {
+        pageNumber = Math.Clamp(pageNumber, 1, 1_000_000);
+        pageSize = Math.Clamp(pageSize, 1, 100);
+
+        var query = _dbContext.Customers
+            .AsNoTracking()
+            .Where(x => x.ClientId == clientId);
+
+        var term = search?.Trim();
+        if (!string.IsNullOrWhiteSpace(term))
+        {
+            var pattern = $"%{term}%";
+            query = query.Where(x =>
+                EF.Functions.Like(x.FullName, pattern) ||
+                EF.Functions.Like(x.CustomerCode, pattern) ||
+                (x.MobileNumber != null &&
+                 EF.Functions.Like(x.MobileNumber, pattern)));
+        }
+
+        var totalCount = await query.CountAsync(cancellationToken);
+
+        var items = await query
+            .OrderBy(x => x.CustomerCode)
+            .ThenBy(x => x.Id)
+            .Skip((pageNumber - 1) * pageSize)
+            .Take(pageSize)
+            .Select(x => new CustomerResponse
+            {
+                Id = x.Id,
+                ClientId = x.ClientId,
+                RateGroupId = x.RateGroupId,
+                RateGroupName = x.RateGroup != null
+                    ? x.RateGroup.Name
+                    : string.Empty,
+                CustomerCode = x.CustomerCode,
+                FullName = x.FullName,
+                MobileNumber = x.MobileNumber,
+                Address = x.Address,
+                IsActive = x.IsActive
+            })
+            .ToListAsync(cancellationToken);
+
+        return new PagedResponse<CustomerResponse>
+        {
+            Items = items,
+            PageNumber = pageNumber,
+            PageSize = pageSize,
+            TotalCount = totalCount,
+            TotalPages = (int)Math.Ceiling(totalCount / (double)pageSize)
+        };
+    }
+
+
+    // =========================================================
     // UPDATE CUSTOMER
     // =========================================================
 
@@ -271,19 +335,24 @@ public class CustomerService : ICustomerService
         // 3. Check duplicate mobile number
         // -----------------------------------------------------
 
-        var mobileNumber = request.MobileNumber.Trim();
+        var mobileNumber = string.IsNullOrWhiteSpace(request.MobileNumber)
+            ? null
+            : request.MobileNumber.Trim();
 
-        var mobileExists = await _dbContext.Customers
-            .AnyAsync(
-                x => x.ClientId == clientId &&
-                     x.MobileNumber == mobileNumber &&
-                     x.Id != customerId,
-                cancellationToken);
-
-        if (mobileExists)
+        if (mobileNumber != null)
         {
-            throw new InvalidOperationException(
-                "Mobile number already exists for another customer.");
+            var mobileExists = await _dbContext.Customers
+                .AnyAsync(
+                    x => x.ClientId == clientId &&
+                         x.MobileNumber == mobileNumber &&
+                         x.Id != customerId,
+                    cancellationToken);
+
+            if (mobileExists)
+            {
+                throw new InvalidOperationException(
+                    "Mobile number already exists for another customer.");
+            }
         }
 
         // -----------------------------------------------------
@@ -328,8 +397,9 @@ public class CustomerService : ICustomerService
         var fullName =
             request.FullName.Trim();
 
-        var mobileNumber =
-            request.MobileNumber.Trim();
+        var mobileNumber = string.IsNullOrWhiteSpace(request.MobileNumber)
+            ? null
+            : request.MobileNumber.Trim();
 
         // -----------------------------------------------------
         // 1. Verify Client
@@ -384,16 +454,19 @@ public class CustomerService : ICustomerService
         // 4. Check duplicate Mobile Number
         // -----------------------------------------------------
 
-        var mobileExists = await _dbContext.Customers
-            .AnyAsync(
-                x => x.ClientId == clientId &&
-                     x.MobileNumber == mobileNumber,
-                cancellationToken);
-
-        if (mobileExists)
+        if (mobileNumber != null)
         {
-            throw new InvalidOperationException(
-                "Mobile number already exists for this client.");
+            var mobileExists = await _dbContext.Customers
+                .AnyAsync(
+                    x => x.ClientId == clientId &&
+                         x.MobileNumber == mobileNumber,
+                    cancellationToken);
+
+            if (mobileExists)
+            {
+                throw new InvalidOperationException(
+                    "Mobile number already exists for this client.");
+            }
         }
 
         // -----------------------------------------------------

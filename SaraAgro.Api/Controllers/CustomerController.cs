@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SaraAgro.Api.DTOs.Customer;
 using SaraAgro.Api.Extensions;
@@ -61,6 +61,31 @@ public class CustomerController : ControllerBase
                 cancellationToken);
 
         return Ok(customers);
+    }
+
+
+    // =========================================================
+    // PAGED CUSTOMER SEARCH
+    // =========================================================
+
+    [HttpGet("paged")]
+    public async Task<ActionResult<SaraAgro.Api.DTOs.Common.PagedResponse<CustomerResponse>>>
+        GetCustomersPaged(
+            [FromQuery] string? search,
+            [FromQuery] int pageNumber = 1,
+            [FromQuery] int pageSize = 50,
+            CancellationToken cancellationToken = default)
+    {
+        var clientId = User.GetClientId();
+
+        var result = await _customerService.GetCustomersPageAsync(
+            clientId,
+            search,
+            pageNumber,
+            pageSize,
+            cancellationToken);
+
+        return Ok(result);
     }
 
 

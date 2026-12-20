@@ -473,8 +473,8 @@ public class MilkDistributionService : IMilkDistributionService
                             x.Customer.FullName
                                 .Contains(searchTerm) ||
 
-                            x.Customer.MobileNumber
-                                .Contains(searchTerm)
+                            (x.Customer.MobileNumber != null &&
+                             x.Customer.MobileNumber.Contains(searchTerm))
                         ));
         }
 

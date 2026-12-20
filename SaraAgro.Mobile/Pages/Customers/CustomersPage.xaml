@@ -300,6 +300,33 @@
                 </Grid>
 
 
+                <HorizontalStackLayout
+                    x:Name="CustomersLoadingLayout"
+                    IsVisible="False"
+                    HorizontalOptions="Center"
+                    VerticalOptions="Center"
+                    Spacing="10"
+                    Margin="0,8,0,14">
+
+                    <ActivityIndicator
+                        x:Name="CustomersLoadingIndicator"
+                        IsVisible="False"
+                        IsRunning="False"
+                        Color="{AppThemeBinding Light=#004C22, Dark=#8BD79B}"
+                        WidthRequest="22"
+                        HeightRequest="22" />
+
+                    <Label
+                        x:Name="CustomersLoadingLabel"
+                        Text="Loading customers..."
+                        IsVisible="False"
+                        FontSize="12"
+                        VerticalTextAlignment="Center"
+                        TextColor="{AppThemeBinding Light=#404940, Dark=#C9D1CA}" />
+
+                </HorizontalStackLayout>
+
+
                 <!-- =================================================
                      EMPTY STATE
                 ================================================== -->
@@ -359,6 +386,18 @@
                 <VerticalStackLayout
                     x:Name="CustomerList"
                     Spacing="10" />
+
+
+                <Button
+                    x:Name="LoadMoreCustomersButton"
+                    Text="Load more customers"
+                    IsVisible="False"
+                    Margin="0,12,0,18"
+                    HeightRequest="44"
+                    CornerRadius="12"
+                    BackgroundColor="{AppThemeBinding Light=#E4EFE6, Dark=#24352A}"
+                    TextColor="{AppThemeBinding Light=#004C22, Dark=#8BD79B}"
+                    Clicked="LoadMoreCustomersClicked" />
 
             </VerticalStackLayout>
 

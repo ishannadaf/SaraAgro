@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SaraAgro.Mobile.Services.Api.MilkDistribution;
 
 namespace SaraAgro.Mobile.Services.Api.Customer;
 
@@ -52,6 +53,48 @@ public sealed class CustomerApiService
         throw await CreateApiExceptionAsync(
             response,
             cancellationToken);
+    }
+
+
+    // =========================================================
+    // PAGED CUSTOMER SEARCH
+    // =========================================================
+
+    public async Task<PagedResponse<CustomerResponse>> GetCustomersPageAsync(
+        string? search = null,
+        int pageNumber = 1,
+        int pageSize = 50,
+        CancellationToken cancellationToken = default)
+    {
+        pageNumber = Math.Clamp(pageNumber, 1, 1_000_000);
+        pageSize = Math.Clamp(pageSize, 1, 100);
+
+        var query = new List<string>
+        {
+            $"pageNumber={pageNumber}",
+            $"pageSize={pageSize}"
+        };
+
+        if (!string.IsNullOrWhiteSpace(search))
+            query.Add($"search={Uri.EscapeDataString(search.Trim())}");
+
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            "api/Customer/paged?" + string.Join("&", query));
+
+        using var response = await _httpClient.SendAsync(
+            request,
+            cancellationToken);
+
+        if (!response.IsSuccessStatusCode)
+            throw await CreateApiExceptionAsync(response, cancellationToken);
+
+        return await response.Content.ReadFromJsonAsync<
+            PagedResponse<CustomerResponse>>(
+                JsonOptions,
+                cancellationToken)
+            ?? throw new InvalidOperationException(
+                "The server returned an empty customer response.");
     }
 
 
@@ -454,8 +497,7 @@ public sealed class CustomerResponse
         string.Empty;
 
     [JsonPropertyName("mobileNumber")]
-    public string MobileNumber { get; set; } =
-        string.Empty;
+    public string? MobileNumber { get; set; }
 
     [JsonPropertyName("address")]
     public string Address { get; set; } =
