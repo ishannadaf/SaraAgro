@@ -222,7 +222,6 @@ namespace SaraAgro.Api.Migrations
                         .HasColumnType("tinyint(1)");
 
                     b.Property<string>("MobileNumber")
-                        .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("varchar(20)");
 

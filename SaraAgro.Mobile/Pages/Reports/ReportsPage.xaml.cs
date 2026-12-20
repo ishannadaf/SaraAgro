@@ -216,23 +216,20 @@ public partial class ReportsPage : ContentPage
                 return;
             }
 
-            var matches =
-                _customers
-                    .Where(
-                        x =>
-                            x.Code.Contains(
-                                search,
-                                StringComparison.OrdinalIgnoreCase)
-                            ||
-                            x.Name.Contains(
-                                search,
-                                StringComparison.OrdinalIgnoreCase)
-                            ||
-                            x.Mobile.Contains(
-                                search,
-                                StringComparison.OrdinalIgnoreCase))
+
+            var matches = _customers
+                    .Where(x =>
+                        (!string.IsNullOrWhiteSpace(x.Code) &&
+                         x.Code.Contains(search, StringComparison.OrdinalIgnoreCase))
+                        ||
+                        (!string.IsNullOrWhiteSpace(x.Name) &&
+                         x.Name.Contains(search, StringComparison.OrdinalIgnoreCase))
+                        ||
+                        (!string.IsNullOrWhiteSpace(x.Mobile) &&
+                         x.Mobile.Contains(search, StringComparison.OrdinalIgnoreCase)))
                     .Take(15)
                     .ToList();
+
 
             CustomerSearchResults.Children.Clear();
 

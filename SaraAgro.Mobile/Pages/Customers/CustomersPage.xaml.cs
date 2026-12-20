@@ -1,4 +1,4 @@
-﻿using Microsoft.Maui.Controls.Shapes;
+using Microsoft.Maui.Controls.Shapes;
 using SaraAgro.Mobile.Services.Api.Customer;
 using SaraAgro.Mobile.Services.Api.RateGroup;
 using System.Globalization;
@@ -67,8 +67,17 @@ public partial class CustomersPage : ContentPage
     private readonly RateGroupApiService _rateGroupApiService;
 
     private bool _isLoading;
-    private readonly List<CustomerItem> _customers = new();
+    private bool _isPageVisible;
+    private bool _hasLoadedOnce;
+    private CancellationTokenSource? _loadCts;
+    private CancellationTokenSource? _searchCts;
+    private int _searchVersion;
+    private int _currentPage = 1;
+    private int _totalPages = 1;
+    private string _currentSearch = string.Empty;
+    private const int CustomerPageSize = 50;
 
+    private readonly List<CustomerItem> _customers = new();
     private readonly List<RateGroup> _rateGroups = new();
 
 
@@ -88,8 +97,18 @@ public partial class CustomersPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        _isPageVisible = true;
 
-        await LoadCustomersAsync();
+        if (!_hasLoadedOnce)
+            await LoadCustomersAsync();
+    }
+
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        _isPageVisible = false;
+        _loadCts?.Cancel();
+        _searchCts?.Cancel();
     }
 
     private async Task LoadCustomersAsync()
@@ -97,101 +116,108 @@ public partial class CustomersPage : ContentPage
         if (_isLoading)
             return;
 
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+        _loadCts = new CancellationTokenSource();
+        var token = _loadCts.Token;
+
         try
         {
             _isLoading = true;
-            
-    await LoadRateGroupsAsync();
+            SetCustomersLoading(true, "Loading customers...");
 
-            var customers =
-                await _customerApiService
-                    .GetCustomersAsync();
+            var customersTask = _customerApiService.GetCustomersPageAsync(
+                _currentSearch, 1, CustomerPageSize, token);
+            var rateGroupsTask = LoadRateGroupsAsync(token);
 
+            await Task.WhenAll(customersTask, rateGroupsTask);
+            token.ThrowIfCancellationRequested();
+
+            var page = await customersTask;
             _customers.Clear();
+            AddCustomerItems(page.Items);
 
-            foreach (var customer in customers)
-            {
-                _customers.Add(
-                    new CustomerItem
-                    {
-                        Id =
-                            customer.Id,
-
-                        CustomerCode =
-                            customer.CustomerCode,
-
-                        FullName =
-                            customer.FullName,
-
-                        MobileNumber =
-                            customer.MobileNumber,
-
-                        Address =
-                            customer.Address,
-
-                        RateGroupId =
-                            customer.RateGroupId,
-
-                        IsActive =
-                            customer.IsActive,
-
-                        RateGroup =
-                            _rateGroups.FirstOrDefault(
-                                x => x.Id == customer.RateGroupId)
-                            ?? new RateGroup
-                            {
-                                Id =
-                                    customer.RateGroupId,
-
-                                RouteName =
-                                    customer.RateGroupName,
-
-                                MilkType =
-                                    string.Empty,
-
-                                Rate = 0,
-
-                                EffectiveDate =
-                                    DateTime.Today
-                            }
-                    });
-            }
+            _currentPage = page.PageNumber;
+            _totalPages = Math.Max(1, page.TotalPages);
+            _hasLoadedOnce = true;
 
             InitializeFilters();
-
             RefreshCustomers();
+        }
+        catch (OperationCanceledException)
+        {
+            // The page was closed or this request was superseded.
         }
         catch (UnauthorizedAccessException ex)
         {
-            await DisplayAlertAsync(
-                "Session Expired",
-                ex.Message,
-                "OK");
+            if (_isPageVisible)
+                await DisplayAlertAsync("Session Expired", ex.Message, "OK");
         }
         catch (Exception ex)
         {
-            await DisplayAlertAsync(
-                "Unable to Load Customers",
-                ex.Message,
-                "OK");
+            if (_isPageVisible)
+                await DisplayAlertAsync("Unable to Load Customers", ex.Message, "OK");
         }
         finally
         {
             _isLoading = false;
+            if (_isPageVisible)
+                SetCustomersLoading(false);
         }
+    }
+
+    private void AddCustomerItems(IEnumerable<CustomerResponse> customers)
+    {
+        foreach (var customer in customers)
+        {
+            var rateGroup = _rateGroups.FirstOrDefault(
+                x => x.Id == customer.RateGroupId);
+
+            _customers.Add(new CustomerItem
+            {
+                Id = customer.Id,
+                CustomerCode = customer.CustomerCode ?? string.Empty,
+                FullName = customer.FullName ?? string.Empty,
+                MobileNumber = customer.MobileNumber ?? string.Empty,
+                Address = customer.Address ?? string.Empty,
+                RateGroupId = customer.RateGroupId,
+                IsActive = customer.IsActive,
+                RateGroup = rateGroup ?? new RateGroup
+                {
+                    Id = customer.RateGroupId,
+                    RouteName = customer.RateGroupName ?? string.Empty,
+                    MilkType = string.Empty,
+                    Rate = 0,
+                    EffectiveDate = DateTime.Today
+                }
+            });
+        }
+    }
+
+    private void SetCustomersLoading(bool isLoading, string? message = null)
+    {
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            CustomersLoadingLayout.IsVisible = isLoading;
+            CustomersLoadingIndicator.IsVisible = isLoading;
+            CustomersLoadingIndicator.IsRunning = isLoading;
+            CustomersLoadingLabel.IsVisible = isLoading;
+            if (!string.IsNullOrWhiteSpace(message))
+                CustomersLoadingLabel.Text = message;
+        });
     }
 
     // =========================================================
     // CONNECT RATE GROUP REFERENCES
     // =========================================================
 
-    private async Task LoadRateGroupsAsync()
+    private async Task LoadRateGroupsAsync(CancellationToken cancellationToken = default)
     {
         try
         {
             var groups =
                 await _rateGroupApiService
-                    .GetRateGroupsAsync();
+                    .GetRateGroupsAsync(cancellationToken);
 
             _rateGroups.Clear();
 
@@ -283,21 +309,21 @@ public partial class CustomersPage : ContentPage
         {
             filtered =
                 filtered.Where(x =>
-                    x.FullName.Contains(
+                    (x.FullName?.Contains(
                         search,
-                        StringComparison.OrdinalIgnoreCase)
+                        StringComparison.OrdinalIgnoreCase) ?? false)
 
                     ||
 
-                    x.CustomerCode.Contains(
+                    (x.CustomerCode?.Contains(
                         search,
-                        StringComparison.OrdinalIgnoreCase)
+                        StringComparison.OrdinalIgnoreCase) ?? false)
 
                     ||
 
-                    x.MobileNumber.Contains(
+                    (x.MobileNumber?.Contains(
                         search,
-                        StringComparison.OrdinalIgnoreCase));
+                        StringComparison.OrdinalIgnoreCase) ?? false));
         }
 
 
@@ -310,7 +336,7 @@ public partial class CustomersPage : ContentPage
             filtered =
                 filtered.Where(
                     x => string.Equals(
-                        x.RateGroup.RouteName,
+                        x.RateGroup?.RouteName ?? string.Empty,
                         _selectedRoute,
                         StringComparison.OrdinalIgnoreCase));
         }
@@ -325,7 +351,7 @@ public partial class CustomersPage : ContentPage
             filtered =
                 filtered.Where(
                     x => string.Equals(
-                        x.RateGroup.MilkType,
+                        x.RateGroup?.MilkType ?? string.Empty,
                         _selectedMilkType,
                         StringComparison.OrdinalIgnoreCase));
         }
@@ -352,6 +378,10 @@ public partial class CustomersPage : ContentPage
             CustomerList.Children.Add(
                 CreateCustomerCard(customer));
         }
+
+        LoadMoreCustomersButton.IsVisible = _currentPage < _totalPages;
+        LoadMoreCustomersButton.Text = "Load more customers";
+        LoadMoreCustomersButton.IsEnabled = true;
     }
 
 
@@ -369,7 +399,7 @@ public partial class CustomersPage : ContentPage
 
         bool isCow =
             string.Equals(
-                customer.RateGroup.MilkType,
+                customer.RateGroup?.MilkType,
                 "Cow",
                 StringComparison.OrdinalIgnoreCase);
 
@@ -1297,16 +1327,15 @@ public partial class CustomersPage : ContentPage
         }
 
 
-        if (mobile.Length != 10 ||
-            !mobile.All(char.IsDigit))
+        if (!string.IsNullOrWhiteSpace(mobile) &&
+            (mobile.Length != 10 || !mobile.All(char.IsDigit)))
         {
             await DisplayAlertAsync(
                 "Mobile Number",
-                "Please enter a valid 10-digit mobile number.",
+                "Enter a valid 10-digit mobile number or leave it blank.",
                 "OK");
 
             mobileEntry.Focus();
-
             return;
         }
 
@@ -1472,11 +1501,98 @@ public partial class CustomersPage : ContentPage
     // SEARCH
     // =========================================================
 
-    private void SearchTextChanged(
+    private async void SearchTextChanged(
         object? sender,
         TextChangedEventArgs e)
     {
-        RefreshCustomers();
+        if (!_hasLoadedOnce || !_isPageVisible)
+            return;
+
+        _currentSearch = e.NewTextValue?.Trim() ?? string.Empty;
+
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        _searchCts = new CancellationTokenSource();
+
+        var token = _searchCts.Token;
+        var requestVersion = ++_searchVersion;
+
+        try
+        {
+            await Task.Delay(350, token);
+            SetCustomersLoading(true, "Searching customers...");
+
+            var page = await _customerApiService.GetCustomersPageAsync(
+                _currentSearch, 1, CustomerPageSize, token);
+
+            token.ThrowIfCancellationRequested();
+            if (requestVersion != _searchVersion || !_isPageVisible)
+                return;
+
+            _customers.Clear();
+            AddCustomerItems(page.Items);
+            _currentPage = page.PageNumber;
+            _totalPages = Math.Max(1, page.TotalPages);
+            RefreshCustomers();
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected when the user types another character quickly.
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            if (_isPageVisible && requestVersion == _searchVersion)
+                await DisplayAlertAsync("Session Expired", ex.Message, "OK");
+        }
+        catch (Exception ex)
+        {
+            if (_isPageVisible && requestVersion == _searchVersion)
+                await DisplayAlertAsync("Search Failed", ex.Message, "OK");
+        }
+        finally
+        {
+            if (requestVersion == _searchVersion && _isPageVisible)
+                SetCustomersLoading(false);
+        }
+    }
+
+    private async void LoadMoreCustomersClicked(object? sender, EventArgs e)
+    {
+        if (_currentPage >= _totalPages || !_isPageVisible)
+            return;
+
+        var requestVersion = _searchVersion;
+        using var cts = new CancellationTokenSource();
+
+        try
+        {
+            LoadMoreCustomersButton.IsEnabled = false;
+            LoadMoreCustomersButton.Text = "Loading...";
+
+            var page = await _customerApiService.GetCustomersPageAsync(
+                _currentSearch,
+                _currentPage + 1,
+                CustomerPageSize,
+                cts.Token);
+
+            if (!_isPageVisible || requestVersion != _searchVersion)
+                return;
+
+            AddCustomerItems(page.Items);
+            _currentPage = page.PageNumber;
+            _totalPages = Math.Max(1, page.TotalPages);
+            RefreshCustomers();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            if (_isPageVisible)
+                await DisplayAlertAsync("Unable to Load More", ex.Message, "OK");
+        }
+        finally
+        {
+            LoadMoreCustomersButton.IsEnabled = true;
+            LoadMoreCustomersButton.Text = "Load more customers";
+        }
     }
 
 

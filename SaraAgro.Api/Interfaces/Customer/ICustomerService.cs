@@ -1,4 +1,5 @@
-﻿using SaraAgro.Api.DTOs.Customer;
+using SaraAgro.Api.DTOs.Customer;
+using SaraAgro.Api.DTOs.Common;
 
 namespace SaraAgro.Api.Interfaces.Customer;
 
@@ -11,6 +12,13 @@ public interface ICustomerService
 
     Task<List<CustomerResponse>> GetCustomersAsync(
         int clientId,
+        CancellationToken cancellationToken = default);
+
+    Task<PagedResponse<CustomerResponse>> GetCustomersPageAsync(
+        int clientId,
+        string? search,
+        int pageNumber,
+        int pageSize,
         CancellationToken cancellationToken = default);
 
     Task<bool> UpdateCustomerStatusAsync(
